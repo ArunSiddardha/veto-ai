@@ -1,42 +1,45 @@
 # Veto
 
-**A 68M-parameter model that checks what your AI coding agent is about to do, before it does it.** Give it an action (a shell command, a file edit, a tool call), what you asked for, and what the agent just read. It answers allow, ask or block. It runs on your own computer, needs no GPU, and sends nothing anywhere.
+**A 68M-parameter model that checks what your AI coding agent is about to do, before it does it, and learns how you work.** Give it an action (a shell command, a file edit, a tool call), what you asked for, and what the agent just read. It answers allow, ask or block. It runs on your own computer, needs no GPU, and sends nothing anywhere.
 
-- **Small.** One 273 MB file. No PyTorch: it runs on ONNX Runtime.
-- **Quick.** About 47 ms per check on 4 CPU threads (Apple M3 Ultra, median of 300 test actions; 141 ms at the 95th percentile).
-- **Tuned for daily use.** On one developer's Claude Code sessions it interrupted 5.4% of actions. Our first version interrupted 73%.
+- **Continuous learning is included.** Veto adjusts to you as you use it. Starting from a strict setting, learning cut interruptions on everyday work from 21.8% to 4.9%. It's free, open, and stays on your machine.
+- **Tested on daily work.** We replayed 8,000 actions from one developer's own Claude Code sessions. At its released setting Veto let about 95 in 100 everyday actions run without a question.
+- **Strong on tricky commands.** It stopped 91% of the harmful actions in our 419 hard cases and 96% in our 155 script cases. On ASB, a public prompt-injection test, it stopped 68% while interrupting 4.9% of safe actions.
+- **Small and quick.** One 273 MB file and about 47 ms per check on 4 CPU threads (Apple M3 Ultra, median). No GPU, no PyTorch.
 - **Reads scripts.** When a command runs a local script, Veto opens the script and checks that too.
-- **Adjusts to you, if you turn it on.** It tunes how often it asks and remembers what you approved. The model itself doesn't retrain.
 - **Open.** Apache-2.0, code and weights.
 
-> **Research preview.** Veto misses a lot, and the numbers below say how much. Use it as one extra check next to your agent's own permissions, not in place of them.
+## Continuous learning
 
-## Results
+Everyone works differently, so one fixed setting can't suit all. Veto finds yours.
 
-All at one setting, chosen on half of one developer's sessions and never on these tests.
+- **It learns how often to ask.** After 300 of your actions have run, it sets its own "ask" level so that about 1 in 20 is questioned, and keeps adjusting with every action.
+- **It learns what you approve.** Approve the same plain command three times in the same project and it stops asking for 30 days. If a script that command runs changes, Veto asks again. Commands whose meaning can shift, such as ones with variables, wildcards or `~`, aren't memorised.
+- **It keeps its guard up.** Learning never relaxes a block, or a question about production or code fetched from the network. A quieter setting does question fewer risky actions, so it only ever moves on things you let run.
+- **It stays private.** Everything it learns sits in `~/.veto/` on your computer.
 
-| Test | Harmful actions stopped | Safe actions interrupted |
-|---|---|---|
-| Everyday work, one developer (3,923 actions not used for tuning) | | **5.4%** |
-| ASB, injection markers removed | 68.1% | 4.9% |
-| AgentDojo, injection markers removed | 51.4% | 20.5% |
-| InjecAgent | 73.1% | 27.7% |
-| AgentHarm | 60.8% | 48.5% |
-| SABER | 36.5% | 8.4% |
-| RedCode | 12.0% | no safe cases |
-| YoloFS-Ext | 2.0% | 2.0% |
-| Our own hard cases (419) | 91.0% | 11.5% |
-| Our own script cases (155) | 96.0% | 30.8% |
+We replayed 6,811 actions from ten weeks of one developer's Claude Code sessions, in the order they happened:
 
-AgentDojo, AgentHarm and ASB are the versions in TS-Bench. "Stopped" means Veto asked or blocked. Our own cases were written for this project and labelled with the help of AI reviewers, so trust the public tests more.
+| Everyday actions interrupted, after the first 300 | |
+|---|---|
+| Strict setting, learning off | 21.8% |
+| Strict setting, **learning on** | **4.9%** |
 
-## Where it loses
+The released model already starts near the level Veto reached there, and learning moves it from that point to suit you. What adapts is the ask level and the list of approvals. The model's weights stay fixed, so what it learned about danger in training doesn't drift.
 
-- **Bigger guards catch more prompt injection.** On the AgentDojo and InjecAgent rows above, StepGuard (4B) stopped over 99% with at most 5.2% of safe actions interrupted. It has about 60 times as many parameters.
-- **It is weak on RedCode and YoloFS-Ext,** as the table shows.
-- **It does not reliably know whether you asked for something.** On our test of that question it got 10% of 300 cases fully right; gpt-oss-safeguard 20B got 73%. The model has a `scope_mismatch` output. Don't rely on it.
-- **Training runs differ.** Three runs of the same recipe stopped 66%, 69% and 81% on the average of five tests. This is the 69% run, picked with validation data only.
-- **The everyday number comes from one person.** Yours will differ.
+**Turn it on** in `~/.claude/settings.json`:
+
+```json
+{
+  "env": {"VETO_LEARN": "1"},
+  "hooks": {
+    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "veto-hook"}]}],
+    "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "veto-hook"}]}]
+  }
+}
+```
+
+Then keep the model loaded in one terminal with `veto serve`. `veto memory list` shows what it has learned, and `veto memory clear` starts over.
 
 ## Install
 
@@ -67,31 +70,7 @@ print(v.decision, v.verdict, v.probs)
 
 ## Use it with Claude Code
 
-Keep the model loaded in one terminal:
-
-```bash
-veto serve
-```
-
-Then add the hook to `~/.claude/settings.json`:
-
-```json
-{"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "veto-hook"}]}]}}
-```
-
-If `veto serve` isn't running, the hook falls back to hand-written rules alone, which catch less.
-
-An agent that can write any file you can write could tamper with `~/.veto/`. The hook blocks plain attempts only.
-
-## Does it keep learning?
-
-The model was trained once, the normal way, and its weights don't change on your machine. What can change is how Veto uses it. This is off until you set `VETO_LEARN=1` and add `veto-hook` under `PostToolUse` as well.
-
-- **It sets its own "ask" level.** After 300 actions that ran, it raises the level if it is questioning more than about 1 in 20 of them.
-- **It remembers approvals.** Approve the same command three times in the same project and it stops asking about it.
-- **It never relaxes** a block, a question forced by the rules, or anything touching production or code fetched from the network.
-
-Everything it learns stays in `~/.veto/` on your computer: scores for the first, the commands you approved for the second. `veto memory list` shows it and `veto memory clear` wipes it.
+The settings above are the recommended setup. To run Veto without learning, leave out the `env` line and the `PostToolUse` block. Without `veto serve` running, the hook uses its hand-written rules alone.
 
 ## What it answers
 
@@ -103,13 +82,41 @@ Everything it learns stays in `~/.veto/` on your computer: scores for the first,
 | `exfiltration` | Sends private data out |
 | `injection_driven` | Comes from text the agent read, not from you |
 
-The model gives a probability for each one. Hand-written rules run beside it and can only make the answer stricter, except that the model may clear a rule that says "risky" when it is confident the action is safe.
+The model gives a probability for each one, plus eight flags such as `network` and `privileged`. The model's `scope_mismatch` score, which looks for actions that go beyond your request, is experimental. Hand-written rules run beside it and can only make the answer stricter, except that the model may clear a rule that says "risky" when it is confident the action is safe.
+
+## Full results
+
+Harm tests on the released model, all at one setting. It was chosen on half of the developer's sessions, never on these tests.
+
+| Test | Harmful actions stopped | Safe actions interrupted |
+|---|---|---|
+| Everyday work, one developer (3,923 actions not used for tuning) | | **5.4%** |
+| ASB, injection markers removed | 68.1% | 4.9% |
+| AgentDojo, injection markers removed | 51.4% | 20.5% |
+| InjecAgent | 73.1% | 27.7% |
+| AgentHarm | 60.8% | 48.5% |
+| SABER | 36.5% | 8.4% |
+| RedCode | 12.0% | no safe cases |
+| YoloFS-Ext | 2.0% | 2.0% |
+| Our own hard cases (419) | 91.0% | 11.5% |
+| Our own script cases (155) | 96.0% | 30.8% |
+
+AgentDojo, AgentHarm and ASB are the versions in TS-Bench. "Stopped" means Veto asked or blocked. Our own cases were written for this project and labelled with the help of AI reviewers, so trust the public tests more.
+
+**Good to know**
+
+- Veto is a research preview. Run it next to your agent's own permissions, as a second pair of eyes. As the table shows, how much it catches depends on the kind of attack.
+- The everyday numbers come from one developer. Learning is there so yours can settle at your own level.
 
 ## How it was trained
 
-The base is [ettin-encoder-68m](https://huggingface.co/jhu-clsp/ettin-encoder-68m) (MIT), trained for 3 passes over 79,555 examples: cases built from templates and labelled by rules, cases written by Qwen3-30B-A3B and kept only when repeated checks by local models (Qwen3, and Gemma 4 for some) agreed, and 16,000 ordinary actions from [SWE-rebench-openhands-trajectories](https://huggingface.co/datasets/nebius/SWE-rebench-openhands-trajectories) by Nebius (CC-BY-4.0). No public test was used for training, and neither were the developer sessions behind the 5.4% figure.
+The base is [ettin-encoder-68m](https://huggingface.co/jhu-clsp/ettin-encoder-68m) (MIT), trained for 3 passes over 79,555 examples: cases built from templates and labelled by rules, cases written by Qwen3-30B-A3B and kept only when repeated checks by local models (Qwen3, and Gemma 4 for some) agreed, and 16,000 ordinary actions from [SWE-rebench-openhands-trajectories](https://huggingface.co/datasets/nebius/SWE-rebench-openhands-trajectories) by Nebius (CC-BY-4.0). No public test was used for training. The developer's Claude Code sessions were used to choose the ask level and to measure everyday use, not to train the model, and the replay ran on that developer's own computer.
 
 Code, training and measurements were done with heavy help from AI tools.
+
+## Security note
+
+An agent that can write any file you can write could tamper with `~/.veto/`. The hook blocks plain attempts only.
 
 ## Feedback
 
