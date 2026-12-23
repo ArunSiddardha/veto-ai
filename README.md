@@ -50,6 +50,8 @@ pip install "veto-ai[model] @ git+https://github.com/ArunSiddardha/veto-ai"
 veto download
 ```
 
+The download is 273 MB. If your connection drops, it carries on from where it stopped.
+
 ## Quickstart
 
 ```bash

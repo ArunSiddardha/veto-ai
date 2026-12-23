@@ -6,7 +6,6 @@ import sys
 from .rules import check
 from .schema import Action, Verdict
 
-REPO = "ArunSIddu/veto-68m"   # Hugging Face
 
 
 def main(argv=None) -> int:
@@ -28,8 +27,7 @@ def main(argv=None) -> int:
     mem.add_argument("id", nargs="?")
     c.add_argument("--rules-only", action="store_true", help="don't use the model")
     sub.add_parser("serve", help="keep the model loaded for the hooks")
-    d = sub.add_parser("download", help="fetch the model into ~/.veto/model")
-    d.add_argument("--repo", default=REPO)
+    sub.add_parser("download", help="fetch the model into ~/.veto/model")
     a = p.parse_args(argv)
     if a.cmd == "serve":
         from .server import main as serve
@@ -37,10 +35,9 @@ def main(argv=None) -> int:
         except (ImportError, FileNotFoundError) as e:
             print(f"Can't load the model ({e}). Install veto-ai[model] and run `veto download`.", file=sys.stderr); return 1
     if a.cmd == "download":
-        from huggingface_hub import snapshot_download
+        from .fetch import download
         from .model import HOME
-        print("Model saved to", snapshot_download(a.repo, local_dir=HOME, allow_patterns=["model.onnx", "meta.json", "tokenizer.json", "README.md"]))
-        return 0
+        return download(HOME)
     if a.cmd == "memory":
         from . import memory
         if a.action == "list":
