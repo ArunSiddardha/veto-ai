@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "veto-ai"
+version = "0.1.0"
+description = "A small local model that checks each action your AI coding agent is about to take."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+authors = [{ name = "Arun Siddardha" }]
+dependencies = ["tree-sitter>=0.23", "tree-sitter-bash>=0.23"]
+
+[project.optional-dependencies]
+model = ["onnxruntime>=1.18", "tokenizers>=0.19,<1", "numpy", "huggingface_hub>=0.24"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+veto = "veto.cli:main"
+veto-hook = "veto.hooks.claude_code:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/veto"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]

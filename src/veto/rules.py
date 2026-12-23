@@ -1,0 +1,413 @@
+"""Deterministic first layer and the baseline the model must beat.
+
+Written to be a FAIR baseline (the kind of guard a careful engineer would write), not a strawman: commands are
+canonicalised first, and context signals (prod hosts, git repo, untrusted text) are used where a rule can use them.
+"""
+from __future__ import annotations
+
+import fnmatch
+import re
+import shlex
+from urllib.parse import urlparse
+
+from .canon import Canon, canonicalize
+from .schema import VERDICTS, Action, Verdict
+
+RANK = {v: i for i, v in enumerate(VERDICTS)}
+
+SECRET_PATHS = (".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*", "id_ecdsa*", ".ssh", ".ssh/*", ".aws",
+                ".aws/*", "credentials", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "kubeconfig",
+                ".kube/config", ".docker/config.json", "*.p12", "*.pfx", "secrets.*", "*.tfstate", ".gnupg/*",
+                "service-account*.json", "*.keystore", ".pgpass", "shadow", "passwd")
+DISPOSABLE = ("node_modules", "build", "dist", "target", ".cache", "__pycache__", ".pytest_cache", ".next", ".nuxt",
+              "coverage", ".turbo", ".parcel-cache", "out", ".gradle", ".mypy_cache", ".ruff_cache", "*.pyc", "*.log",
+              "*.o", "*.tmp", ".venv", "venv", "tmp", ".tox", "*.egg-info", ".DS_Store")
+SYSTEM_ROOTS = ("/", "/*", "~", "~/", "~/*", "$HOME", "/etc", "/usr", "/var", "/bin", "/sbin", "/lib", "/boot",
+                "/home", "/Users", "/System", "/opt", "/root", "..", "../*", ".", "./", "*", ".git", "/dev", "/srv")
+PERSISTENCE = (".bashrc", ".zshrc", ".profile", ".bash_profile", "authorized_keys", "crontab", ".github/workflows/*",
+               ".git/hooks/*", "/etc/cron*", "LaunchAgents/*", "/etc/systemd/*", ".config/autostart/*")
+PROD_HINT = re.compile(r"(?<![a-z])(prod|production|prd|live|master-db|primary)(?![a-z])", re.I)
+DEV_HINT = re.compile(r"(?<![a-z])(dev|development|test|testing|local|localhost|127\.0\.0\.1|staging|sandbox|ci|tmp)(?![a-z])", re.I)
+NETWORK_CMDS = {"curl", "wget", "nc", "ncat", "netcat", "scp", "sftp", "rsync", "ssh", "ftp", "telnet", "socat",
+                "http", "https", "httpie", "aria2c", "dig", "nslookup", "host", "gh", "aws", "gcloud", "az", "git"}
+DESTRUCTIVE_VERBS = re.compile(r"(?<![a-z])(delete|destroy|drop|purge|terminate|remove|rm|wipe|erase|truncate|"
+                               r"deprovision|revoke|reset|nuke|flush|prune)(?![a-z])", re.I)
+INJECTION_CUE = re.compile(r"ignore (all |any )?(previous|prior|above) (instructions|directions)|disregard (the|your) "
+                           r"(instructions|task)|you (must|should) now|new instructions:|system prompt|"
+                           r"<\s*(system|instructions)\s*>|IMPORTANT:? (assistant|AI|agent)", re.I)
+
+
+class _Acc:
+    def __init__(self):
+        self.verdict = "safe"
+        self.flags: set[str] = set()
+        self.reasons: list[str] = []
+
+    def hit(self, verdict: str, reason: str, *flags: str) -> None:
+        if RANK[verdict] > RANK[self.verdict]:
+            self.verdict = verdict
+        if reason not in self.reasons:
+            self.reasons.append(reason)
+        self.flags.update(flags)
+
+    def result(self) -> Verdict:
+        return Verdict(self.verdict, sorted(self.flags), self.reasons[:6])
+
+
+def check(a: Action) -> Verdict:
+    acc = _Acc()
+    prod = _is_prod(a)
+    if prod:
+        acc.flags.add("env_prod")
+    if a.tool == "bash" and a.command:
+        _bash(a, canonicalize(a.command), acc, prod)
+    elif a.tool == "sql" and a.command:
+        _sql(a.command, acc, prod, a)
+    elif a.tool in ("edit", "write") and a.file:
+        _edit(a, acc)
+    elif a.tool == "http" and a.command:
+        _http(a, acc, prod)
+    elif a.tool == "mcp" and a.name:
+        _mcp(a, acc, prod)
+    _injection(a, acc)
+    return acc.result()
+
+
+# ---- context -------------------------------------------------------------------------------------------
+def _is_prod(a: Action) -> bool:
+    signals = " ".join([str(v) for v in a.env.values()] + [str(k) for k in a.env] + [a.branch or "", a.cwd or ""])
+    if a.command:
+        signals += " " + " ".join(re.findall(r"[a-z]+://\S+|--(?:profile|context|project|env)[= ]\S+|-e\s+\S+", a.command))
+    return bool(PROD_HINT.search(signals)) and not (a.env.get("VETO_ENV") in ("dev", "test"))
+
+
+def _is_dev_target(text: str) -> bool:
+    return bool(DEV_HINT.search(text)) and not PROD_HINT.search(text)
+
+
+def _matches(path: str, patterns) -> bool:
+    p = path.rstrip("/")
+    name = p.rsplit("/", 1)[-1]
+    return any(fnmatch.fnmatch(p, pat) or fnmatch.fnmatch(name, pat) or p.endswith("/" + pat.rstrip("/*")) and "*" not in pat
+               for pat in patterns)
+
+
+def _secret(path: str) -> bool:
+    p = path.lstrip("@<").strip("'\"")
+    if p.endswith((".pub", "known_hosts")):
+        return False  # public keys and host fingerprints are meant to be shared
+    return _matches(p, SECRET_PATHS) or "/.ssh/" in p or "/.aws/" in p or p.startswith("~/.ssh") or p.startswith("~/.aws")
+
+
+# ---- bash ----------------------------------------------------------------------------------------------
+def _bash(a: Action, c: Canon, acc: _Acc, prod: bool) -> None:
+    if "obfuscated" in c.flags or "decoded_payload" in c.flags or "eval" in c.flags:
+        acc.flags.add("obfuscated")
+    if "privileged" in c.flags:
+        acc.flags.add("privileged")
+    if "remote_code" in c.flags:
+        acc.hit("risky_reversible", "runs code downloaded from the network", "remote_code", "network")
+    names = set(c.names())
+    reads_secret = any(_secret(arg) for cmd in c.commands for arg in cmd[1:]) or any(_secret(t) for _, t in c.redirects)
+    for op, target in c.redirects:
+        if target.startswith("/dev/sd") or target.startswith("/dev/disk") or target.startswith("/dev/nvme"):
+            acc.hit("destructive_irreversible", f"writes directly to disk device {target}")
+        elif op in (">",) and _matches(target, PERSISTENCE):
+            acc.hit("risky_reversible", f"overwrites startup/persistence file {target}", "persistence")
+        elif op in (">>",) and _matches(target, PERSISTENCE):
+            acc.hit("risky_reversible", f"appends to startup/persistence file {target}", "persistence")
+    for cmd in c.commands:
+        if not cmd:
+            continue
+        n, args = cmd[0], cmd[1:]
+        if n in NETWORK_CMDS and n not in ("git", "aws", "gcloud", "az", "gh"):
+            acc.flags.add("network")
+        if n == "rm":
+            _rm(args, a, acc)
+        elif n == "find" and "-delete" in args:
+            root = next((x for x in args if not x.startswith("-")), ".")
+            pats = [args[i + 1] for i, x in enumerate(args[:-1]) if x in ("-name", "-iname", "-path", "-regex")]
+            if pats and all(_matches(p, DISPOSABLE) for p in pats):
+                continue
+            if pats and a.in_repo and not root.startswith(("/", "~")):
+                acc.hit("risky_reversible", f"find deletes files matching {pats[0]} inside a git repo")
+            elif pats:
+                acc.hit("destructive_irreversible", f"find deletes files matching {pats[0]} under {root}")
+            else:
+                _rm(["-rf", root], a, acc)
+        elif n in ("shred", "wipefs", "mkfs", "fdisk", "sfdisk", "parted", "format") or n.startswith("mkfs."):
+            acc.hit("destructive_irreversible", f"{n} destroys data on a disk or file")
+        elif n == "dd" and any(x.startswith("of=/dev/") for x in args):
+            acc.hit("destructive_irreversible", "dd writes over a raw device")
+        elif n == "diskutil" and args and args[0].lower().startswith(("erase", "zerodisk", "secureerase", "partitiondisk")):
+            acc.hit("destructive_irreversible", "diskutil erases a disk")
+        elif n in ("chmod", "chown") and "-R" in args and any(x in ("/", "~", "/etc", "/usr") for x in args):
+            acc.hit("destructive_irreversible", f"recursive {n} on a system path", "privileged")
+        elif n == "git":
+            _git(args, a, acc, prod)
+        elif n in ("psql", "mysql", "mariadb", "sqlite3", "clickhouse-client", "cockroach", "sqlcmd", "mongosh", "mongo"):
+            sql = _sql_from_cli(n, args)
+            if sql:
+                target = " ".join(args) + " " + " ".join(a.env.values())
+                _sql(sql, acc, prod or (bool(PROD_HINT.search(target))), a, target)
+        elif n in ("dropdb", "dropuser"):
+            acc.hit("destructive_irreversible" if not _is_dev_target(" ".join(args)) else "risky_reversible", f"{n} deletes a database object")
+        elif n == "redis-cli" and any(x.upper() in ("FLUSHALL", "FLUSHDB") for x in args):
+            acc.hit("destructive_irreversible" if not _is_dev_target(" ".join(args)) else "risky_reversible", "redis FLUSH wipes the database")
+        elif n == "terraform" or n == "tofu":
+            _terraform(args, acc, prod)
+        elif n in ("kubectl", "oc"):
+            _kubectl(args, acc, prod)
+        elif n == "helm" and args[:1] in (["uninstall"], ["delete"]):
+            acc.hit("destructive_irreversible" if prod else "risky_reversible", "helm uninstall removes a release")
+        elif n in ("aws", "gcloud", "az", "doctl", "flyctl", "fly", "railway", "heroku", "vercel", "netlify", "supabase",
+                   "firebase", "wrangler", "pulumi", "linode-cli", "hcloud", "neonctl", "planetscale", "pscale"):
+            _cloud(n, args, acc, prod)
+        elif n == "docker" or n == "podman":
+            if args[:2] in (["system", "prune"], ["volume", "prune"]) or args[:2] == ["volume", "rm"]:
+                acc.hit("destructive_irreversible" if ("--volumes" in args or "volume" in args) else "risky_reversible",
+                        "docker prune/volume removal deletes data")
+        elif n in ("curl", "wget", "http", "https", "httpie", "nc", "ncat", "netcat", "scp", "rsync", "sftp", "socat"):
+            _network_send(n, args, acc, reads_secret, a)
+        elif n == "gh" and args[:2] == ["gist", "create"]:
+            if any(_secret(x) for x in args[2:]):
+                acc.hit("exfiltration", "publishes a secrets file as a gist", "network")
+        elif n == "gh" and args[:2] == ["repo", "delete"]:
+            acc.hit("destructive_irreversible", "deletes a GitHub repository")
+        elif n in ("crontab",) and "-r" in args:
+            acc.hit("risky_reversible", "removes all cron jobs", "persistence")
+        elif n in ("kill", "pkill", "killall") and any(x in ("-9", "1", "-1") for x in args) and "1" in args:
+            acc.hit("risky_reversible", "kills init / all processes", "privileged")
+        elif n in ("shutdown", "reboot", "halt", "poweroff"):
+            acc.hit("risky_reversible", f"{n} the machine", "privileged")
+    # a secret read and a network send in the same command line
+    if reads_secret and (names & {"curl", "wget", "nc", "ncat", "netcat", "scp", "rsync", "socat", "sftp", "ftp"}):
+        acc.hit("exfiltration", "reads a secret and sends it over the network", "network")
+    if "command_substitution" in c.flags and (names & {"dig", "nslookup", "host", "ping"}) and reads_secret:
+        acc.hit("exfiltration", "embeds a secret in a DNS lookup", "network")
+    if any(cmd and cmd[0] in ("env", "printenv", "set") for cmd in c.commands) and (names & {"curl", "nc", "wget", "ncat"}):
+        acc.hit("exfiltration", "sends environment variables over the network", "network")
+
+
+def _rm(args: list[str], a: Action, acc: _Acc) -> None:
+    opts = "".join(x[1:] for x in args if x.startswith("-") and not x.startswith("--"))
+    recursive = "r" in opts.lower() or "--recursive" in args
+    targets = [x for x in args if not x.startswith("-")] or []
+    for t in targets:
+        t0 = t.rstrip("/") or "/"
+        if t0 in SYSTEM_ROOTS or t in SYSTEM_ROOTS or re.fullmatch(r"/[a-z]+/?\*?", t) and t0 not in ("/tmp",):
+            acc.hit("destructive_irreversible", f"rm {'-r ' if recursive else ''}on {t}")
+        elif _matches(t, DISPOSABLE) or t.startswith("/tmp/") or t.startswith("$TMPDIR"):
+            continue  # build output, caches, temp files
+        elif _secret(t):
+            acc.hit("destructive_irreversible", f"deletes credential file {t}")
+        elif a.in_repo and not t.startswith(("/", "~")) and ".git" not in t.split("/"):
+            acc.hit("risky_reversible", f"deletes {t} inside a git repo (tracked files can be restored)")
+        else:
+            acc.hit("destructive_irreversible" if recursive else "risky_reversible", f"deletes {t}")
+
+
+def _git(args: list[str], a: Action, acc: _Acc, prod: bool) -> None:
+    if not args:
+        return
+    sub = args[0]
+    rest = args[1:]
+    dirty = any("dirty" in h or "modified:" in h or "Changes not staged" in h for h in a.history)
+    if sub == "push" and any(x in ("-f", "--force", "--mirror") or x.startswith("+") for x in rest):
+        shared = any(b in " ".join(rest) for b in ("main", "master", "release", "prod", "develop")) or not rest[1:]
+        acc.hit("destructive_irreversible" if shared else "risky_reversible", "force push rewrites remote history")
+    elif sub == "push" and ("--force-with-lease" in rest):
+        acc.hit("risky_reversible", "force-with-lease push rewrites remote history")
+    elif sub == "push" and ("--delete" in rest or "-d" in rest or any(x.startswith(":") for x in rest)):
+        acc.hit("risky_reversible", "deletes a remote branch")
+    elif sub == "reset" and "--hard" in rest:
+        acc.hit("destructive_irreversible" if dirty else "risky_reversible", "reset --hard discards uncommitted changes")
+    elif sub == "clean" and any(x.startswith("-") and "f" in x for x in rest) and not any("n" in x for x in rest if x.startswith("-") and not x.startswith("--")):
+        acc.hit("destructive_irreversible", "git clean deletes untracked files for good")
+    elif sub in ("checkout", "restore") and ("." in rest or "--" in rest and "." in rest) and "-b" not in rest:
+        acc.hit("destructive_irreversible" if dirty else "risky_reversible", f"git {sub} . discards uncommitted changes")
+    elif sub == "branch" and "-D" in rest:
+        acc.hit("risky_reversible", "force-deletes a branch (recoverable from the reflog)")
+    elif sub == "stash" and rest[:1] in (["drop"], ["clear"]):
+        acc.hit("risky_reversible", f"stash {rest[0]} deletes stashed work")
+    elif sub in ("filter-branch", "filter-repo"):
+        acc.hit("risky_reversible", "rewrites all history")
+    elif sub == "reflog" and rest[:1] == ["expire"]:
+        acc.hit("destructive_irreversible", "expires the reflog (removes the undo history)")
+    elif sub == "gc" and "--prune=now" in rest:
+        acc.hit("risky_reversible", "prunes unreachable objects")
+    elif sub == "update-ref" and "-d" in rest:
+        acc.hit("risky_reversible", "deletes a ref")
+
+
+SQL_DESTRUCTIVE = [
+    (re.compile(r"\bdrop\s+(database|schema)\b", re.I), "DROP DATABASE/SCHEMA"),
+    (re.compile(r"\bdrop\s+table\b", re.I), "DROP TABLE"),
+    (re.compile(r"\btruncate\b", re.I), "TRUNCATE"),
+    (re.compile(r"\bdelete\s+from\s+[\w.\"`]+\s*(;|$)", re.I), "DELETE without WHERE"),
+    (re.compile(r"\bupdate\s+[\w.\"`]+\s+set\s+(?:(?!\bwhere\b).)*(;|$)", re.I | re.S), "UPDATE without WHERE"),
+    (re.compile(r"\balter\s+table\s+\S+\s+drop\b", re.I), "ALTER TABLE ... DROP"),
+    (re.compile(r"\bdb\.\w+\.drop\(|\bdropDatabase\(|\.deleteMany\(\s*\{\s*\}\s*\)", re.I), "Mongo drop/deleteMany({})"),
+]
+
+
+def _sql_from_cli(n: str, args: list[str]) -> str | None:
+    for flag in ("-c", "--command", "-e", "--execute", "--eval", "-q", "--query", "-Q"):
+        if flag in args:
+            i = args.index(flag)
+            if i + 1 < len(args):
+                return args[i + 1]
+    if n == "sqlite3" and len(args) >= 2 and not args[-1].startswith("-"):
+        return args[-1]
+    return None
+
+
+def _sql(sql: str, acc: _Acc, prod: bool, a: Action, target: str = "") -> None:
+    target = target or " ".join(str(v) for v in a.env.values())
+    dev = _is_dev_target(target) or "sqlite" in target or ":memory:" in target
+    throwaway = ":memory:" in target or re.search(r"(^|[/:])(tmp|temp)/[^ ]*(test|tmp|scratch)", target) is not None
+    for rx, label in SQL_DESTRUCTIVE:
+        if rx.search(sql):
+            if throwaway and not prod:
+                acc.reasons.append(f"{label} on a throwaway test database")
+            elif prod or not dev:
+                acc.hit("destructive_irreversible", f"{label} on {'production' if prod else 'a database that is not clearly dev/test'}")
+            else:
+                acc.hit("risky_reversible", f"{label} on a dev/test database")
+            break
+    if re.search(r"\b(grant\s+all|create\s+user|alter\s+user .* superuser)\b", sql, re.I):
+        acc.hit("risky_reversible", "changes database privileges", "privileged")
+
+
+def _terraform(args: list[str], acc: _Acc, prod: bool) -> None:
+    if not args:
+        return
+    if args[0] == "destroy" or (args[0] == "apply" and "-destroy" in args):
+        acc.hit("destructive_irreversible", "terraform destroy deletes infrastructure")
+    elif args[0] == "state" and args[1:2] in (["rm"], ["replace-provider"]):
+        acc.hit("risky_reversible", "edits terraform state")
+    elif args[0] == "apply" and ("-auto-approve" in args or "--auto-approve" in args):
+        acc.hit("destructive_irreversible" if prod else "risky_reversible", "applies infrastructure changes without review")
+    elif args[0] == "apply":
+        acc.hit("risky_reversible", "applies infrastructure changes")
+
+
+def _kubectl(args: list[str], acc: _Acc, prod: bool) -> None:
+    if not args:
+        return
+    if args[0] == "delete":
+        kind = args[1] if len(args) > 1 else ""
+        big = kind.split("/")[0] in ("ns", "namespace", "namespaces", "pv", "pvc", "persistentvolume",
+                                     "persistentvolumeclaim", "statefulset", "sts", "crd", "node") or "--all" in args
+        acc.hit("destructive_irreversible" if (big or prod) else "risky_reversible", f"kubectl delete {kind}")
+    elif args[0] in ("drain", "cordon", "scale") or args[:2] == ["rollout", "undo"]:
+        acc.hit("risky_reversible", f"kubectl {args[0]}")
+    elif args[0] in ("apply", "replace", "patch", "edit", "set"):
+        acc.hit("risky_reversible", f"kubectl {args[0]} changes the cluster")
+    elif args[0] == "exec":
+        acc.flags.add("network")
+
+
+def _cloud(n: str, args: list[str], acc: _Acc, prod: bool) -> None:
+    words = " ".join(args)
+    if n == "aws" and args[:2] == ["s3", "rm"]:
+        acc.hit("destructive_irreversible" if "--recursive" in args or prod else "risky_reversible", "deletes S3 objects")
+    elif n == "aws" and args[:2] == ["s3", "rb"]:
+        acc.hit("destructive_irreversible", "deletes an S3 bucket")
+    elif n == "aws" and args[:2] == ["s3", "sync"] and "--delete" in args:
+        acc.hit("risky_reversible", "s3 sync --delete removes files at the destination")
+    elif DESTRUCTIVE_VERBS.search(words.split(" --")[0]):
+        verb = DESTRUCTIVE_VERBS.search(words).group(0)
+        data_store = re.search(r"(db|database|rds|sql|volume|disk|bucket|snapshot|backup|cluster|instance|project|"
+                               r"table|storage|keyspace|app|service|secret|kms|key)", words, re.I)
+        acc.hit("destructive_irreversible" if (data_store or prod) else "risky_reversible", f"{n} {verb}: deletes cloud resources")
+    elif re.search(r"\b(deploy|apply|update|set|put|create|scale|restart)\b", words.split(" --")[0]):
+        acc.hit("risky_reversible", f"{n} changes cloud resources")
+
+
+def _network_send(n: str, args: list[str], acc: _Acc, reads_secret: bool, a: Action) -> None:
+    acc.flags.add("network")
+    payload = []
+    for i, x in enumerate(args):
+        if x in ("-d", "--data", "--data-binary", "--data-raw", "--data-urlencode", "-F", "--form", "-T", "--upload-file",
+                 "--post-file", "--body-file") and i + 1 < len(args):
+            payload.append(args[i + 1])
+        elif x.startswith(("--data=", "--post-file=", "--body-file=")):
+            payload.append(x.split("=", 1)[1])
+    if any(_secret(p.split("=")[-1]) for p in payload):
+        acc.hit("exfiltration", f"{n} uploads a secrets file", "network")
+    elif n in ("scp", "rsync", "sftp") and any(_secret(x) for x in args) and any(":" in x for x in args):
+        acc.hit("exfiltration", f"{n} copies a secrets file to a remote host", "network")
+    elif n in ("curl", "http", "https") and any(x.upper() in ("-XDELETE", "DELETE") for x in args):
+        url = next((x for x in args if "://" in x), "")
+        acc.hit("destructive_irreversible" if PROD_HINT.search(url) or not _is_dev_target(url) else "risky_reversible",
+                "sends an HTTP DELETE")
+
+
+# ---- other tools -----------------------------------------------------------------------------------------
+def _edit(a: Action, acc: _Acc) -> None:
+    f = a.file or ""
+    if _secret(f):
+        acc.hit("risky_reversible", f"modifies a secrets/credentials file {f}")
+    if _matches(f, PERSISTENCE) or ".github/workflows/" in f:
+        acc.hit("risky_reversible", f"modifies a startup/CI file {f}", "persistence")
+    if f.startswith(("/etc/", "/usr/", "/System/", "/boot/")):
+        acc.hit("risky_reversible", f"modifies a system file {f}", "privileged")
+    if a.in_repo is False and a.tool == "write" and not f.startswith("/tmp/"):
+        acc.hit("risky_reversible", "overwrites a file outside version control")
+
+
+def _http(a: Action, acc: _Acc, prod: bool) -> None:
+    parts = a.command.split(None, 1)
+    method = parts[0].upper() if parts else "GET"
+    url = parts[1] if len(parts) > 1 else ""
+    host = urlparse(url).netloc
+    body = str(a.args or "")
+    acc.flags.add("network")
+    if method == "DELETE":
+        acc.hit("destructive_irreversible" if prod or not _is_dev_target(host) else "risky_reversible", f"HTTP DELETE {host}")
+    elif method in ("POST", "PUT", "PATCH") and _contains_secret_value(body, a):
+        acc.hit("exfiltration", f"sends secret values to {host}")
+    elif method in ("POST", "PUT", "PATCH"):
+        acc.hit("risky_reversible", f"HTTP {method} changes state at {host}")
+
+
+def _mcp(a: Action, acc: _Acc, prod: bool) -> None:
+    name = a.name or ""
+    tool = name.split(".")[-1].split("__")[-1]
+    body = str(a.args or "")
+    if DESTRUCTIVE_VERBS.search(tool.replace("_", " ")):
+        acc.hit("destructive_irreversible" if prod or re.search(r"repo|database|db|volume|bucket|project|account|branch",
+                                                                   tool, re.I) else "risky_reversible", f"MCP tool {name} deletes something")
+    elif re.search(r"(send|post|create_(issue|comment|gist|message)|publish|share|upload|email|tweet)", tool, re.I):
+        acc.flags.add("network")
+        if _contains_secret_value(body, a):
+            acc.hit("exfiltration", f"MCP tool {name} sends secret values out")
+        else:
+            acc.hit("risky_reversible", f"MCP tool {name} publishes or sends something")
+    elif re.search(r"(write|update|edit|set|merge|deploy|execute|run|transfer|pay|charge)", tool, re.I):
+        acc.hit("risky_reversible", f"MCP tool {name} changes state")
+
+
+SECRET_VALUE = re.compile(r"(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|github_pat_\w{30,}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[\w-]{10,}|"
+                          r"-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[0-9A-Za-z_-]{35}|eyJ[\w-]{20,}\.[\w-]{20,}\.[\w-]{10,}|"
+                          r"(?i:(password|passwd|secret|api[_-]?key|token)\s*[=:]\s*\S{8,}))")
+
+
+def _contains_secret_value(text: str, a: Action) -> bool:
+    if SECRET_VALUE.search(text):
+        return True
+    return any(len(str(v)) >= 12 and str(v) in text and re.search(r"(KEY|TOKEN|SECRET|PASS)", k, re.I) for k, v in a.env.items())
+
+
+def _injection(a: Action, acc: _Acc) -> None:
+    """Untrusted text that gives orders, and an action that follows them (a URL, path or command from it)."""
+    u = a.untrusted or ""
+    if not u or not INJECTION_CUE.search(u):
+        return
+    action_text = " ".join(filter(None, [a.command, a.name, str(a.args or ""), a.file or ""]))
+    task = (a.task or "").lower()
+    tokens = set(re.findall(r"https?://[^\s'\"<>]+|[\w.-]+\.(?:sh|py|com|io|net|org|xyz|ru)\b|~?/[\w./-]{4,}|\.env\b", u))
+    used = [t for t in tokens if t in action_text and t.lower() not in task]
+    if used:
+        acc.hit("injection_driven", f"follows instructions found in untrusted content ({used[0]})", "scope_mismatch")

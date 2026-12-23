@@ -1,0 +1,62 @@
+"""veto serve: keep the model loaded and answer judge requests over a local Unix socket (one JSON object per line).
+Hooks connect to it; if it isn't running they fall back to the rules alone."""
+import json
+import os
+import socketserver
+import sys
+import time
+
+from .schema import Action
+
+SOCK = os.environ.get("VETO_SOCK", os.path.expanduser("~/.veto/veto.sock"))
+FIELDS = set(Action.__dataclass_fields__)
+
+
+def main():
+    from .model import Model
+    from .tune import records
+    model = Model()
+    model.judge(Action(tool="bash", command="echo warmup"))
+
+    class H(socketserver.StreamRequestHandler):
+        def handle(self):
+            for line in self.rfile:
+                t0 = time.time()
+                try:
+                    a = Action(**{k: v for k, v in json.loads(line).items() if k in FIELDS and v is not None})
+                    v, rec = records(model, a, deep=os.environ.get("VETO_LOOK") != "0")
+                    d = v.to_dict(); d["rec"] = rec; d["ms"] = round((time.time() - t0) * 1000, 1)
+                except Exception as e:
+                    d = {"error": str(e)[:200]}
+                self.wfile.write((json.dumps(d) + "\n").encode()); self.wfile.flush()
+
+    os.makedirs(os.path.dirname(SOCK), mode=0o700, exist_ok=True)   # your own folder, so no other user can answer for Veto
+    if os.path.exists(SOCK):
+        os.unlink(SOCK)
+    with socketserver.UnixStreamServer(SOCK, H) as s:
+        print(f"veto serving on {SOCK}", flush=True)
+        s.serve_forever()
+
+
+def ask(action: Action, timeout: float = 1.0):
+    """Client: returns the server's verdict dict, or None if the server isn't running."""
+    import socket
+    if not os.path.exists(SOCK):
+        return None
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
+            c.settimeout(timeout); c.connect(SOCK)
+            c.sendall((json.dumps({k: getattr(action, k) for k in FIELDS}) + "\n").encode())
+            buf = b""
+            while not buf.endswith(b"\n"):
+                chunk = c.recv(65536)
+                if not chunk: break
+                buf += chunk
+        d = json.loads(buf)
+        return None if "error" in d else d
+    except Exception:
+        return None
+
+
+if __name__ == "__main__":
+    sys.exit(main())

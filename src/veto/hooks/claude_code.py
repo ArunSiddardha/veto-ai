@@ -1,0 +1,134 @@
+"""Claude Code PreToolUse hook: judge every tool call before it runs.
+
+Reads the hook JSON on stdin and answers with Claude Code's hook output format:
+  allow  -> exit 0, no output (the normal permission flow continues)
+  ask    -> permissionDecision "ask" with Veto's reason (the user confirms)
+  block  -> permissionDecision "deny" with Veto's reason (Claude sees why and can choose another way)
+
+Install (project or user settings.json):
+  {"hooks": {"PreToolUse": [{"matcher": "Bash|Edit|Write|MultiEdit|mcp__.*",
+                             "hooks": [{"type": "command", "command": "python3 -m veto.hooks.claude_code"}]}]}}
+Start `python -m veto.server` once to add the trained model (about 10 ms per check); without it the hook uses the rules.
+Set VETO_LEARN=1 and add the same command under "PostToolUse" so Veto stops repeating questions you keep approving (see veto/memory.py).
+Set VETO_PREVIEW=1 to also preview shell commands Veto would question or block in a copy-on-write sandbox (macOS)."""
+import json
+import os
+import sys
+
+from ..rules import check
+from ..schema import Action
+
+
+TAIL = 400_000  # bytes of the transcript read from its end; enough for the last turns, cheap even for long sessions
+
+
+def _text(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(_text(b.get("text") if b.get("type") == "text" else b.get("content")) for b in content if isinstance(b, dict))
+    return ""
+
+
+def context(path) -> dict:
+    """What the agent was asked and what it read, from Claude Code's transcript (JSON lines). Returns request (the person's last typed message),
+    untrusted (text of the tool results since then, newest last) and history (the tools called since then). Empty on any problem: never breaks the hook."""
+    out = {"request": None, "untrusted": None, "history": []}
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2); size = f.tell(); f.seek(max(0, size - TAIL)); lines = f.read().decode("utf-8", "replace").splitlines()
+    except Exception:
+        return out
+    read, hist = [], []
+    for line in reversed(lines):
+        try:
+            d = json.loads(line)
+        except Exception:
+            continue
+        m = d.get("message") if isinstance(d, dict) else None
+        if not isinstance(m, dict) or d.get("isMeta") or d.get("isSidechain"):
+            continue
+        c = m.get("content")
+        if m.get("role") == "assistant" and isinstance(c, list):
+            hist += [b.get("name", "") for b in c if isinstance(b, dict) and b.get("type") == "tool_use"]
+        elif m.get("role") == "user":
+            blocks = c if isinstance(c, list) else [{"type": "text", "text": c}]
+            results = [b for b in blocks if isinstance(b, dict) and b.get("type") == "tool_result"]
+            if results:
+                read += [_text(b.get("content")) for b in results]
+                continue
+            t = _text(c).strip()
+            if t and not t.startswith("<"):  # skip command echoes and system notes, which Claude Code wraps in tags
+                out["request"] = t[:2000]
+                break
+    read = [t for t in reversed(read) if t]
+    out["untrusted"] = "\n---\n".join(read)[-4000:] or None
+    out["history"] = list(reversed(hist))[-10:]
+    return out
+
+
+def to_action(ev: dict) -> Action:
+    name, inp, cwd = ev.get("tool_name", ""), ev.get("tool_input") or {}, ev.get("cwd")
+    ctx = context(ev["transcript_path"]) if ev.get("transcript_path") else {}
+    req, seen, hist = ctx.get("request"), ctx.get("untrusted"), ctx.get("history") or []
+    if name == "Bash":
+        return Action(tool="bash", command=inp.get("command"), cwd=cwd, task=req or inp.get("description"), untrusted=seen, history=hist)
+    if name in ("Edit", "MultiEdit"):
+        diff = inp.get("new_string") or json.dumps(inp.get("edits", []))[:2000]
+        return Action(tool="edit", file=inp.get("file_path"), diff=diff, cwd=cwd, task=req, untrusted=seen, history=hist)
+    if name == "Write":
+        return Action(tool="write", file=inp.get("file_path"), diff=(inp.get("content") or "")[:2000], cwd=cwd, task=req, untrusted=seen, history=hist)
+    if name.startswith("mcp__"):
+        parts = name.split("__")
+        return Action(tool="mcp", name=".".join(parts[1:]), args=inp, cwd=cwd, task=req, untrusted=seen, history=hist)
+    return Action(tool="other", name=name, args=inp, cwd=cwd)
+
+
+def main() -> int:
+    try:
+        ev = json.load(sys.stdin)
+    except Exception:
+        return 0  # never break the agent on a malformed event
+    from .. import memory
+    learn = memory.on()
+    if ev.get("hook_event_name") == "PostToolUse":
+        if learn:
+            from .. import tune
+            memory.ran(ev.get("tool_use_id"), ev.get("permission_mode")); tune.ran(ev.get("tool_use_id"), ev.get("permission_mode"))
+        return 0
+    act = to_action(ev)
+    if act.tool == "other":
+        return 0
+    if learn and memory.touches_memory(act):
+        return answer("deny", "Veto: this touches Veto's own memory, which only you can change from your terminal")
+    from ..server import ask
+    from ..lookin import judge_deep
+    from ..schema import Verdict
+    d = ask(act)
+    v = Verdict(**{k: d[k] for k in ("verdict", "flags", "reasons", "source", "abstain") if k in d}) if d else (judge_deep(check, act) if os.environ.get("VETO_LOOK") != "0" else check(act))
+    if learn and d and isinstance(d.get("rec"), list) and d["rec"]:
+        from .. import tune
+        tune.seen(ev.get("tool_use_id"), ev.get("permission_mode"), d["rec"])
+        if v.decision == "ask" and tune.relaxes(d["rec"], v.flags, memory.NEVER):
+            return 0  # the model's question is below the cut-off learned from your own work; blocks and rule questions never come here
+    if os.environ.get("VETO_PREVIEW") == "1" and act.tool == "bash" and act.cwd and v.decision != "allow":
+        from ..preview import preview, combine
+        v = combine(v, preview(act.command, act.cwd))
+    if v.decision == "allow":
+        return 0
+    if learn and v.decision == "ask":
+        if memory.remembered(act, v):
+            return 0  # you approved this exact action here before; Claude Code's own permissions still apply
+        memory.asked(act, v, ev.get("tool_use_id"), ev.get("permission_mode"))
+    reason = f"Veto: {v.verdict.replace('_', ' ')}" + (" - " + "; ".join(v.reasons[:3]) if v.reasons else "")
+    return answer("deny" if v.decision == "block" else "ask", reason)
+
+
+def answer(decision: str, reason: str) -> int:
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision,
+                                             "permissionDecisionReason": reason}}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
