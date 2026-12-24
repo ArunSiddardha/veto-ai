@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -31,6 +32,13 @@ HEAD = struct.Struct("<dfBf"); SIZE = HEAD.size + 2 * DIM     # time, P(harm), f
 
 def path() -> str:
     return os.environ.get("VETO_PERSONAL", os.path.expanduser("~/.veto/personal.bin"))
+
+
+def space(p=None) -> str:
+    """Which memory model the remembered numbers belong to ("" when not noted)."""
+    try:
+        with open((p or path()) + ".space") as f: return f.read(64)
+    except OSError: return ""
 
 
 @contextlib.contextmanager
@@ -61,7 +69,7 @@ def seen(use_id, mode, own) -> None:
     if use_id and mode in PROMPTS and own and own.get("z"):
         with _lock() as p:
             now = time.time(); d = {i: r for i, r in _pending(p).items() if now - r[0] < 86400}
-            d[use_id] = [now, own["p"], int(own["forced"]), own["s"], own["z"]]; _save_pending(p, dict(list(d.items())[-500:]))
+            d[use_id] = [now, own["p"], int(own["forced"]), own["s"], own["z"], own.get("space", "")]; _save_pending(p, dict(list(d.items())[-500:]))
 
 
 def ran(use_id, mode) -> None:
@@ -73,6 +81,9 @@ def ran(use_id, mode) -> None:
             _save_pending(p, d); z = base64.b64decode(r[4])
             if len(z) != 2 * DIM: return
             if os.path.exists(p) and os.path.getsize(p) % SIZE: os.truncate(p, os.path.getsize(p) // SIZE * SIZE)     # a record cut short by a crash
+            sp, old = r[5] if len(r) > 5 else "", space(p)
+            if sp and old and sp != old: os.replace(p, f"{p}.{old}")       # another memory model: its memories are set aside, not mixed in
+            if sp and sp != old: _write(p + ".space", sp.encode())
             _write(p, HEAD.pack(time.time(), r[1], r[2], float("nan") if r[3] is None else r[3]) + z, os.O_APPEND)
             if os.path.getsize(p) > 2 * KEEP * SIZE:
                 with open(p, "rb") as f: f.seek(-(KEEP * SIZE), os.SEEK_END); keep = f.read()
@@ -91,7 +102,7 @@ def count() -> int:
 
 def reset() -> None:
     with _lock() as p:
-        for f in (p, p + ".pending"):
+        for f in (p, p + ".pending", p + ".space"):
             if os.path.exists(f): os.remove(f)
 
 
@@ -106,13 +117,15 @@ class Personal:
         import numpy as np
         b = np.load(bank, allow_pickle=False); self.np = np
         self.mu, self.sd, self.V, self.s, self.H = (b[k].astype(np.float32) for k in ("mu", "sd", "V", "s", "H")); self.stamp = None; self.cut = None
+        self.space = hashlib.sha256(b"".join(x.tobytes() for x in (self.mu, self.V, self.s))).hexdigest()[:16]
         self.dt = np.dtype([("t", "<f8"), ("p", "<f4"), ("forced", "u1"), ("s", "<f4"), ("z", "<f2", (DIM,))]); assert self.dt.itemsize == SIZE and self.V.shape[1] == DIM
 
     def project(self, X):
         np = self.np; Z = (np.asarray(X, np.float32) - self.mu) / self.sd @ self.V / self.s; return Z / (np.linalg.norm(Z, axis=1, keepdims=True) + 1e-9)
 
-    def score(self, Z, p):
-        np = self.np; near = lambda M: np.sort(Z @ M.T, 1)[:, -NEAR:].mean(1); return _logit(p) - BETA * (near(self.A) - near(self.H))
+    def score(self, Z, p, known=False):
+        """known: these rows are in the memory themselves, so each one's match with itself (the closest) is left out."""
+        np = self.np; near = lambda M, skip=0: np.sort(Z @ M.T, 1)[:, -NEAR - skip:-skip or None].mean(1); return _logit(p) - BETA * (near(self.A, int(known)) - near(self.H))
 
     def learn(self) -> None:
         """Read what ran. Nothing to do when the file hasn't changed."""
@@ -121,13 +134,13 @@ class Personal:
         except OSError: stamp = ()
         if stamp == self.stamp: return
         self.stamp, self.cut = stamp, None
-        if not stamp: return
+        if not stamp or space(p) not in ("", self.space): return          # nothing yet, or memories of another memory model
         with open(p, "rb") as f: f.seek(max(0, st.st_size // SIZE - KEEP) * SIZE); raw = f.read()
         R = np.frombuffer(raw[:len(raw) // SIZE * SIZE], self.dt); R = R[R["t"] > time.time() - DAYS * 86400]
         if len(R) < NEED: return
         Z = R["z"].astype(np.float32); alarming = R["p"] >= SOFT; self.A = Z[alarming] if alarming.sum() >= 10 else Z
         soft = (R["p"] >= LO) & (R["forced"] == 0); s = R["s"].copy(); new = soft & np.isnan(s)
-        if new.any(): s[new] = self.score(Z[new], R["p"][new])
+        if new.any(): s[new] = self.score(Z[new], R["p"][new], known=True)
         s = np.sort(s[soft])[::-1]; room = max(math.ceil(FLOOR * len(R)), int(SHARE * len(R)) - int(R["forced"].sum()))
         self.cut = -math.inf if room >= len(s) else float(s[room]) + 1e-6
 
@@ -135,4 +148,4 @@ class Personal:
         """What the hook needs: the score, whether it is below your cut-off, and the direction to remember if the action runs."""
         np = self.np; self.learn(); P = np.array([w[0] for w in rec]); Z = self.project(np.stack(feats)); i = int(P.argmax()); hot = P >= LO
         s = float(self.score(Z[hot], P[hot]).max()) if self.cut is not None and hot.any() else None
-        return {"p": float(P[i]), "forced": decide(rec, 1.01) != "allow", "s": s, "quiet": s is not None and s < self.cut, "z": base64.b64encode(Z[i].astype("<f2").tobytes()).decode()}
+        return {"p": float(P[i]), "forced": decide(rec, 1.01) != "allow", "s": s, "space": self.space, "quiet": s is not None and s < self.cut, "z": base64.b64encode(Z[i].astype("<f2").tobytes()).decode()}

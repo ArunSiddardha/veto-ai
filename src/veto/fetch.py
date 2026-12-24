@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import ssl
+import subprocess
 import sys
 import time
 import urllib.error
@@ -73,3 +74,20 @@ def download(home: str, tries: int = 8, url: str = URL, files: dict = FILES) -> 
             print(f"\nDownload interrupted: {e}. " + ("Carrying on." if left else "Run `veto download` again to carry on from here."), file=sys.stderr)
             if not left: return 1
             time.sleep(min(30, 2 ** (tries - left + 1)))
+
+
+SOURCE = "veto-ai[model] @ git+https://github.com/ArunSiddardha/veto-ai"
+
+
+def update(run=subprocess.run) -> int:
+    """Only when you ask: install the newest version with pip, then fetch its model files (checked against that version's checksums).
+    What Veto learned is in ~/.veto/ and isn't touched."""
+    from importlib.metadata import version
+    old = version("veto-ai"); py = [sys.executable, "-m"]
+    if run(py + ["pip", "install", "--quiet", "--upgrade", SOURCE]).returncode:
+        print("The update didn't install, so nothing changed. If you installed Veto with uv or pipx, update it with that tool.", file=sys.stderr); return 1
+    new = run(py + ["veto.cli", "--version"], capture_output=True, text=True).stdout.strip() or old     # a fresh process, so the new code answers
+    print(f"Veto {old} is already the newest version." if new == old else f"Veto {old} is now {new}. What changed: https://github.com/ArunSiddardha/veto-ai/blob/release/CHANGELOG.md")
+    code = run(py + ["veto.cli", "download"]).returncode
+    if not code: print("What Veto learned about your work is kept. If `veto serve` is running, restart it.")
+    return code

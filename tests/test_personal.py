@@ -70,3 +70,23 @@ def test_agent_cannot_touch_it():
 
 def test_file_stays_small(L, monkeypatch):
     monkeypatch.setattr(personal, "KEEP", 300); work(L, 700); assert personal.count() <= 600
+
+
+def test_a_memory_is_not_compared_with_itself(L):
+    """300 unlike actions, none familiar: re-scoring them must not make each look familiar because it matches itself."""
+    r = np.random.default_rng(3); Z = L.project(r.normal(0, 1, (300, D))); L.A = Z; p = np.full(300, 0.6)
+    assert (L.score(Z, p, known=True) > L.score(Z, p) + 1).mean() > 0.9
+
+
+def test_an_update_keeps_memories(L, tmp_path):
+    work(L); again = personal.Personal(str(tmp_path / "bank.npz")); again.learn(); assert again.cut is not None and personal.count() == 400
+
+
+def test_memories_from_before_they_were_marked_still_count(L):
+    work(L); os.remove(personal.path() + ".space"); L.stamp = None; L.learn(); assert L.cut is not None
+
+
+def test_another_memory_model_never_misreads_them(L, tmp_path):
+    work(L); old = L.space; np.savez(tmp_path / "b2.npz", mu=np.ones(D), sd=np.ones(D), V=np.eye(D), s=np.ones(D), H=np.eye(D)[:2].astype(np.float16))
+    N = personal.Personal(str(tmp_path / "b2.npz")); N.learn(); assert N.space != old and N.cut is None
+    act(N, 3, 0.01); assert personal.count() == 1 and os.path.getsize(f"{personal.path()}.{old}") == 400 * personal.SIZE and personal.space() == N.space

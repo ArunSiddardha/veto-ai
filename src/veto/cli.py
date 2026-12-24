@@ -1,4 +1,4 @@
-"""veto check / serve / download / memory: judge one action from the terminal, run the model for the hooks, fetch it, see what it learned."""
+"""veto check / serve / download / update / memory: judge one action from the terminal, run the model for the hooks, fetch it, see what it learned."""
 import argparse
 import json
 import sys
@@ -10,6 +10,10 @@ from .schema import Action, Verdict
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="veto")
+    from importlib.metadata import PackageNotFoundError, version
+    try: ver = version("veto-ai")
+    except PackageNotFoundError: ver = "unknown"
+    p.add_argument("--version", action="version", version=ver)
     sub = p.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("check", help="judge a shell command")
     c.add_argument("command")
@@ -27,6 +31,7 @@ def main(argv=None) -> int:
     mem.add_argument("id", nargs="?")
     c.add_argument("--rules-only", action="store_true", help="don't use the model")
     sub.add_parser("serve", help="keep the model loaded for the hooks")
+    sub.add_parser("update", help="get the newest Veto and model; what it learned about you stays")
     sub.add_parser("download", help="fetch the model into ~/.veto/model")
     a = p.parse_args(argv)
     if a.cmd == "serve":
@@ -34,6 +39,9 @@ def main(argv=None) -> int:
         try: return serve() or 0
         except (ImportError, FileNotFoundError) as e:
             print(f"Can't load the model ({e}). Install veto-ai[model] and run `veto download`.", file=sys.stderr); return 1
+    if a.cmd == "update":
+        from .fetch import update
+        return update()
     if a.cmd == "download":
         from .fetch import download
         from .model import HOME

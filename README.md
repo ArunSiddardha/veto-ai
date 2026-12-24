@@ -56,7 +56,7 @@ veto download
 
 The download is 274 MB. If your connection drops, it carries on from where it stopped.
 
-Coming from 0.1? Run both commands again. The new learning needs the new model file.
+To update later, run `veto update`. It only runs when you ask, checks the model files, and keeps what Veto learned about your work. Coming from 0.1 or 0.2.0? Run the two install commands once more to get it.
 
 ## Quickstart
 

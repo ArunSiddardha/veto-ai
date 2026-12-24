@@ -53,3 +53,19 @@ def test_no_network_ends_with_a_plain_message(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(fetch.time, "sleep", lambda t: None)
     assert fetch.download(str(tmp_path), tries=2, url="http://127.0.0.1:9/", files=FILES) == 1
     assert "carry on from here" in capsys.readouterr().err
+
+
+def test_update_runs_pip_then_the_new_download(capsys):
+    from types import SimpleNamespace as R
+    from veto import fetch
+    seen = []
+    def run(c, **k): seen.append(c[2:]); return R(returncode=0, stdout="9.9.9\n")
+    assert fetch.update(run) == 0 and seen[0][:2] == ["pip", "install"] and seen[-1] == ["veto.cli", "download"] and "9.9.9" in capsys.readouterr().out
+
+
+def test_failed_update_stops_before_the_download():
+    from types import SimpleNamespace as R
+    from veto import fetch
+    seen = []
+    def run(c, **k): seen.append(c[2:]); return R(returncode=1, stdout="")
+    assert fetch.update(run) == 1 and len(seen) == 1
