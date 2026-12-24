@@ -93,8 +93,8 @@ def main() -> int:
     learn = memory.on()
     if ev.get("hook_event_name") == "PostToolUse":
         if learn:
-            from .. import tune
-            memory.ran(ev.get("tool_use_id"), ev.get("permission_mode")); tune.ran(ev.get("tool_use_id"), ev.get("permission_mode"))
+            from .. import personal, tune
+            personal.ran(ev.get("tool_use_id"), ev.get("permission_mode")); memory.ran(ev.get("tool_use_id"), ev.get("permission_mode")); tune.ran(ev.get("tool_use_id"), ev.get("permission_mode"))
         return 0
     act = to_action(ev)
     if act.tool == "other":
@@ -107,10 +107,11 @@ def main() -> int:
     d = ask(act)
     v = Verdict(**{k: d[k] for k in ("verdict", "flags", "reasons", "source", "abstain") if k in d}) if d else (judge_deep(check, act) if os.environ.get("VETO_LOOK") != "0" else check(act))
     if learn and d and isinstance(d.get("rec"), list) and d["rec"]:
-        from .. import tune
-        tune.seen(ev.get("tool_use_id"), ev.get("permission_mode"), d["rec"])
-        if v.decision == "ask" and tune.relaxes(d["rec"], v.flags, memory.NEVER):
-            return 0  # the model's question is below the cut-off learned from your own work; blocks and rule questions never come here
+        from .. import personal, tune
+        tune.seen(ev.get("tool_use_id"), ev.get("permission_mode"), d["rec"]); own = d.get("own")
+        personal.seen(ev.get("tool_use_id"), ev.get("permission_mode"), own)
+        if v.decision == "ask" and (personal.relaxes(own, d["rec"], v.flags, memory.NEVER) if own else tune.relaxes(d["rec"], v.flags, memory.NEVER)):
+            return 0  # learned from your own work (tune alone when the model file is older than 0.2): the model's question is below the cut-off learned from your own work; blocks and rule questions never come here
     if os.environ.get("VETO_PREVIEW") == "1" and act.tool == "bash" and act.cwd and v.decision != "allow":
         from ..preview import preview, combine
         v = combine(v, preview(act.command, act.cwd))

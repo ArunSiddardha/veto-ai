@@ -2,7 +2,7 @@
 
 **A 68M-parameter model that checks what your AI coding agent is about to do, before it does it, and learns how you work.** Give it an action (a shell command, a file edit, a tool call), what you asked for, and what the agent just read. It answers allow, ask or block. It runs on your own computer, needs no GPU, and sends nothing anywhere.
 
-- **Continuous learning is included.** Veto adjusts to you as you use it. Starting from a strict setting, learning cut interruptions on everyday work from 21.8% to 4.9%. It's free, open, and stays on your machine.
+- **Continuous learning is included.** Veto learns what your work looks like and asks less about it. Replaying a month of one developer's sessions, learning cut its questions from 5.1% of actions to 1.9%, and it caught just as much harm on our five tests. It's free, open, and stays on your machine.
 - **Tested on daily work.** We replayed 8,000 actions from one developer's own Claude Code sessions. At its released setting Veto let about 95 in 100 everyday actions run without a question.
 - **Strong on tricky commands.** It stopped 91% of the harmful actions in our 419 hard cases and 96% in our 155 script cases. On ASB, a public prompt-injection test, it stopped 68% while interrupting 4.9% of safe actions.
 - **Small and quick.** One 273 MB file and about 47 ms per check on 4 CPU threads (Apple M3 Ultra, median). No GPU, no PyTorch.
@@ -11,21 +11,25 @@
 
 ## Continuous learning
 
-Everyone works differently, so one fixed setting can't suit all. Veto finds yours.
+Everyone works differently, so one fixed setting can't suit all. Veto learns yours.
 
-- **It learns how often to ask.** After 300 of your actions have run, it sets its own "ask" level so that about 1 in 20 is questioned, and keeps adjusting with every action.
-- **It learns what you approve.** Approve the same plain command three times in the same project and it stops asking for 30 days. If a script that command runs changes, Veto asks again. Commands whose meaning can shift, such as ones with variables, wildcards or `~`, aren't memorised.
-- **It keeps its guard up.** Learning never relaxes a block, or a question about production or code fetched from the network. A quieter setting does question fewer risky actions, so it only ever moves on things you let run.
-- **It stays private.** Everything it learns sits in `~/.veto/` on your computer.
+- **It learns your kind of work.** After 300 of your actions have run, Veto compares each new one with what you usually do and with known harmful actions. If it looks like your work, it runs. If it looks like harm, Veto asks.
+- **It carries over to new commands.** You don't have to run the exact same command twice. Similar work is enough.
+- **It learns in milliseconds.** Remembering an action and learning from it adds about 1 ms per check, with no GPU and no training run.
+- **It keeps its guard up.** Learning never relaxes a block, or a question about production or code fetched from the network.
+- **It stays private.** Veto stores numbers that describe each action, not the command itself, in `~/.veto/` on your computer.
 
-We replayed 6,811 actions from ten weeks of one developer's Claude Code sessions, in the order they happened:
+We replayed 35,585 actions from one developer's December, in the order they happened. The learning method was chosen on November's actions and one half of each test, then scored once on December's and the other half:
 
-| Everyday actions interrupted, after the first 300 | |
-|---|---|
-| Strict setting, learning off | 21.8% |
-| Strict setting, **learning on** | **4.9%** |
+| | Learning off | **Learning on** |
+|---|---|---|
+| Everyday actions questioned | 5.1% | **1.9%** |
+| Harm caught, average of five tests | 66.6% | **66.6%** |
+| Harmful steps hidden in the developer's own scripts, caught | 90.9% | 88.9% |
 
-The released model already starts near the level Veto reached there, and learning moves it from that point to suit you. What adapts is the ask level and the list of approvals. The model's weights stay fixed, so what it learned about danger in training doesn't drift.
+The last row is the price of fewer questions: a harmful step inside a script much like your own can be easier to miss. In the replay, every action that ran counted as approved.
+
+The model's weights stay fixed, so what it learned about danger in training doesn't drift. Learning only counts actions from sessions where you answer the prompts yourself.
 
 **Turn it on** in `~/.claude/settings.json`:
 
@@ -50,7 +54,9 @@ pip install "veto-ai[model] @ git+https://github.com/ArunSiddardha/veto-ai"
 veto download
 ```
 
-The download is 273 MB. If your connection drops, it carries on from where it stopped.
+The download is 274 MB. If your connection drops, it carries on from where it stopped.
+
+Coming from 0.1? Run both commands again. The new learning needs the new model file.
 
 ## Quickstart
 
@@ -112,7 +118,7 @@ AgentDojo, AgentHarm and ASB are the versions in TS-Bench. "Stopped" means Veto 
 
 ## How it was trained
 
-The base is [ettin-encoder-68m](https://huggingface.co/jhu-clsp/ettin-encoder-68m) (MIT), trained for 3 passes over 79,555 examples: cases built from templates and labelled by rules, cases written by Qwen3-30B-A3B and kept only when repeated checks by local models (Qwen3, and Gemma 4 for some) agreed, and 16,000 ordinary actions from [SWE-rebench-openhands-trajectories](https://huggingface.co/datasets/nebius/SWE-rebench-openhands-trajectories) by Nebius (CC-BY-4.0). No public test was used for training. The developer's Claude Code sessions were used to choose the ask level and to measure everyday use, not to train the model, and the replay ran on that developer's own computer.
+The base is [ettin-encoder-68m](https://huggingface.co/jhu-clsp/ettin-encoder-68m) (MIT), trained for 3 passes over 79,555 examples: cases built from templates and labelled by rules, cases written by Qwen3-30B-A3B and kept only when repeated checks by local models (Qwen3, and Gemma 4 for some) agreed, and 16,000 ordinary actions from [SWE-rebench-openhands-trajectories](https://huggingface.co/datasets/nebius/SWE-rebench-openhands-trajectories) by Nebius (CC-BY-4.0). No public test was used for training. The developer's Claude Code sessions were used to choose the ask level and the learning method, and to measure everyday use, not to train the model, and the replay ran on that developer's own computer.
 
 Code, training and measurements were done with heavy help from AI tools.
 

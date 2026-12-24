@@ -10,11 +10,12 @@ import time
 import urllib.error
 import urllib.request
 
-URL = "https://huggingface.co/ArunSIddu/veto-68m/resolve/main/"
-FILES = {   # name: (bytes, sha256) of release 0.1
-    "model.onnx": (273048889, "73a8aa14f8b802abccb3688849c3c43603cb5ebecfe47f62422cb18a5b4af2ea"),
+URL = "https://huggingface.co/ArunSIddu/veto-68m/resolve/main/v0.2/"   # 0.1 files stay at the top level, so older installs keep working
+FILES = {   # name: (bytes, sha256) of release 0.2
+    "model.onnx": (273049072, "9d5fb06a95974750b09a727d88096d7af35a08caae8b0214e3282dee067c833d"),
     "tokenizer.json": (1774352, "792fc231139dfd493103e271c11441590fac090c7af10ddd893a67026eb447c2"),
     "meta.json": (493, "a1c8e108d1490d3097ef12a25d9b924e40cab3f8ff2d53c40fbae75910eede38"),
+    "personal.npz": (1264812, "84008c19e5c76f424dbe83c7eac5ac3b363c7b88ed47d1ed2d29a5d358c262c8"),
 }
 
 

@@ -17,6 +17,10 @@ def main():
     from .tune import records
     model = Model()
     model.judge(Action(tool="bash", command="echo warmup"))
+    own, bank = None, os.path.join(model.run, "personal.npz")
+    if model.pooled and os.path.exists(bank):
+        from .personal import Personal
+        own = Personal(bank)
 
     class H(socketserver.StreamRequestHandler):
         def handle(self):
@@ -24,8 +28,11 @@ def main():
                 t0 = time.time()
                 try:
                     a = Action(**{k: v for k, v in json.loads(line).items() if k in FIELDS and v is not None})
+                    model.trace = [] if own else None
                     v, rec = records(model, a, deep=os.environ.get("VETO_LOOK") != "0")
-                    d = v.to_dict(); d["rec"] = rec; d["ms"] = round((time.time() - t0) * 1000, 1)
+                    d = v.to_dict(); d["rec"] = rec
+                    if own and len(model.trace) == len(rec): d["own"] = own.judge(model.trace, rec)
+                    d["ms"] = round((time.time() - t0) * 1000, 1)
                 except Exception as e:
                     d = {"error": str(e)[:200]}
                 self.wfile.write((json.dumps(d) + "\n").encode()); self.wfile.flush()

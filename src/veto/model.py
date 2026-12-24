@@ -19,7 +19,10 @@ THRESH = {"block": 0.95, "block_if_rules": 0.0, "ask": 0.7, "clear_soft": 0.1, "
 
 class Model:
     """Loads model.onnx (what we release; needs onnxruntime and tokenizers) or, for training runs, model.pt (needs torch)."""
+    pooled, trace = False, None        # trace: a list that collects one feature vector per judged text, when the server asks for them
+
     def __init__(self, run: str = DEFAULT_RUN):
+        self.run = run
         self.meta = json.load(open(os.path.join(run, "meta.json")))
         self.T = self.meta.get("temperature", 1.0)
         threads = int(os.environ.get("VETO_THREADS", "4"))
@@ -30,6 +33,7 @@ class Model:
             self.tok = Tokenizer.from_file(os.path.join(run, "tokenizer.json"))   # the file itself holds the length limit, no padding
             o = ort.SessionOptions(); o.intra_op_num_threads = threads; o.log_severity_level = 3
             self.m = ort.InferenceSession(os.path.join(run, "model.onnx"), o, providers=["CPUExecutionProvider"])
+            self.pooled = len(self.m.get_outputs()) > 2   # releases from 0.2 also give the features veto.personal learns from
             return
         import torch
         from .net import Veto
@@ -45,7 +49,8 @@ class Model:
         if self.onnx:
             import numpy as np
             ids = np.array([self.tok.encode(text).ids], dtype=np.int64)
-            lv, lf = self.m.run(None, {"ids": ids, "mask": np.ones_like(ids)})
+            lv, lf, *x = self.m.run(None, {"ids": ids, "mask": np.ones_like(ids)})
+            if x and self.trace is not None: self.trace.append(x[0][0])
         else:
             t = self.tok([text], truncation=True, max_length=self.meta["maxlen"], return_tensors="pt")
             with self.torch.no_grad():

@@ -1,0 +1,72 @@
+import math
+import os
+import pytest
+np = pytest.importorskip("numpy")
+from veto import memory, personal, tune
+from veto.schema import Action
+
+D = 8
+
+
+@pytest.fixture
+def L(monkeypatch, tmp_path):
+    monkeypatch.setenv("VETO_PERSONAL", str(tmp_path / "v" / "personal.bin"))
+    monkeypatch.setattr(personal, "DIM", D); monkeypatch.setattr(personal, "SIZE", personal.HEAD.size + 2 * D)
+    H = np.zeros((4, D), np.float16); H[:, 0] = 1                                                  # known harmful actions point along axis 0
+    np.savez(tmp_path / "bank.npz", mu=np.zeros(D), sd=np.ones(D), V=np.eye(D), s=np.ones(D), H=H); return personal.Personal(str(tmp_path / "bank.npz"))
+
+
+def rec(ph, prod=0, harm=0): return [[ph, 0.1, harm, 0, prod, 0.0]]
+def v(axis, noise=0.05, seed=[0]):
+    seed[0] += 1; x = np.random.default_rng(seed[0]).normal(0, noise, D); x[axis] += 1; return x
+
+
+def act(L, axis, ph, run=True, mode="default", flags=(), i=[0], **kw):
+    """One action through the learner as the server and the hook use it. True when Veto would ask or block."""
+    i[0] += 1; r = rec(ph, **kw); own = L.judge([v(axis)], r); personal.seen(f"u{i[0]}", mode, own)
+    if run: personal.ran(f"u{i[0]}", mode)
+    return tune.decide(r) != "allow" and not personal.relaxes(own, r, flags, memory.NEVER)
+
+
+def work(L, n=400, **kw):
+    for j in range(n): act(L, 3, 0.7 if j % 20 == 0 else 0.01, **kw)
+
+
+def test_asks_as_before_until_it_has_learned(L):
+    for j in range(personal.NEED - 1): act(L, 3, 0.7 if j % 20 == 0 else 0.01)
+    assert act(L, 3, 0.7)
+
+
+def test_stops_asking_about_your_kind_of_work_but_not_about_harm(L):
+    work(L); assert sum(act(L, 3, 0.6) for _ in range(20)) <= 10       # 5% look alarming and 1.75% may be asked, so about a third still are
+    assert all(act(L, 0, 0.6, run=False) for _ in range(20))                                          # same alarm, but close to known harm
+
+
+def test_never_relaxes_blocks_rules_production_or_flags(L):
+    work(L)
+    assert act(L, 3, 0.97, run=False) and act(L, 3, 0.2, harm=1, run=False) and act(L, 3, 0.6, prod=1, run=False)
+    assert act(L, 3, 0.6, flags=["remote_code"], run=False) and act(L, 3, 0.6, flags=["scope_mismatch"], run=False)
+
+
+def test_only_counts_what_ran_with_a_person_answering(L):
+    work(L, run=False); work(L, mode="bypassPermissions"); assert personal.count() == 0
+
+
+def test_keeps_a_floor_of_questions(L):
+    for j in range(600): act(L, 3, 0.2 if j % 10 == 0 else (0.7 if j % 10 == 1 else 0.01), harm=int(j % 10 == 0))   # rules already ask about 10%
+    L.learn(); assert math.isfinite(L.cut)
+
+
+def test_reset_and_damaged_files(L):
+    work(L); assert personal.count() == 400
+    with open(personal.path(), "ab") as f: f.write(b"half a record")
+    act(L, 3, 0.01); L.learn(); assert personal.count() == 401 and os.path.getsize(personal.path()) % personal.SIZE == 0 and math.isfinite(L.cut)
+    open(personal.path() + ".pending", "w").write("{broken"); act(L, 3, 0.6); personal.reset(); assert personal.count() == 0 and act(L, 3, 0.7)
+
+
+def test_agent_cannot_touch_it():
+    assert memory.touches_memory(Action(tool="bash", command="cp x ~/.veto/personal.bin")) and memory.touches_memory(Action(tool="bash", command="VETO_PERSONAL=/tmp/x veto serve"))
+
+
+def test_file_stays_small(L, monkeypatch):
+    monkeypatch.setattr(personal, "KEEP", 300); work(L, 700); assert personal.count() <= 600

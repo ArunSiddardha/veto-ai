@@ -46,7 +46,8 @@ def main(argv=None) -> int:
                 print(f"{r['id']}  {'no longer asks' if r['active'] else 'still asks':15} approved {r['n']}x  {r['cwd']}  {r['show']}")
             if not rows:
                 print("Nothing learned yet.")
-            from . import tune
+            from . import personal, tune
+            n = min(personal.count(), personal.KEEP); print(f"Remembers what {n} of your actions looked like; " + ("it now asks by what is unusual for you." if n >= personal.NEED else f"learning starts at {personal.NEED}."))
             t = tune.status()
             print(f"Ask cut-off {t['cutoff']:.2f} (factory {tune.LO:.2f}), from {t['actions']} of your actions; tuning starts at {t['needed']}.")
         elif a.action == "forget" and not a.id:
@@ -54,8 +55,8 @@ def main(argv=None) -> int:
         else:
             print(f"Forgot {memory.forget(a.id if a.action == 'forget' else '')}.")
             if a.action == "clear":
-                from . import tune
-                tune.reset(); print("Ask cut-off back to the factory setting.")
+                from . import personal, tune
+                personal.reset(); tune.reset(); print("Ask cut-off back to the factory setting.")
         return 0
     env = dict(kv.split("=", 1) for kv in a.env if "=" in kv)
     act = Action(tool=a.tool, command=a.command, task=a.task, cwd=a.cwd, branch=a.branch, in_repo=a.in_repo,
