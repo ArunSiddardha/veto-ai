@@ -32,6 +32,8 @@ def main(argv=None) -> int:
     c.add_argument("--rules-only", action="store_true", help="don't use the model")
     sub.add_parser("serve", help="keep the model loaded for the hooks")
     sub.add_parser("update", help="get the newest Veto and model; what it learned about you stays")
+    st = sub.add_parser("setup", help="print the settings for Codex, Gemini CLI, Cursor or Copilot CLI"); st.add_argument("agent", choices=["codex", "gemini", "cursor", "copilot"])
+    sub.add_parser("rules", help="show the company rules in force and any mistakes in the file")
     sub.add_parser("download", help="fetch the model into ~/.veto/model")
     a = p.parse_args(argv)
     if a.cmd == "serve":
@@ -39,6 +41,16 @@ def main(argv=None) -> int:
         try: return serve() or 0
         except (ImportError, FileNotFoundError) as e:
             print(f"Can't load the model ({e}). Install veto-ai[model] and run `veto download`.", file=sys.stderr); return 1
+    if a.cmd == "setup":
+        from .hooks.agents import setup
+        print(setup(a.agent)); return 0
+    if a.cmd == "rules":
+        from . import company
+        rules, bad = company.load()
+        for r in rules: print(f"{r['do']:5}  {r['name']}")
+        for b in bad: print("mistake in " + b, file=sys.stderr)
+        if not rules and not bad: print("No company rules. Put them in " + " or ".join(company.paths()[:2]) + ".")
+        return 1 if bad else 0
     if a.cmd == "update":
         from .fetch import update
         return update()
@@ -82,23 +94,28 @@ def main(argv=None) -> int:
             except (ImportError, FileNotFoundError):
                 print("(rules only: no model found; see `veto download`)", file=sys.stderr)
     v = v or check(act)
+    from . import company
+    rule = company.check(act)
     pv = None
     if a.preview and a.tool == "bash":
         from .preview import preview, combine
         pv = preview(a.command, a.cwd or ".")
         v = combine(v, pv)
+    dec = max(v.decision, rule[0] if rule else "allow", key=["allow", "ask", "block"].index)
     if a.json:
-        d = v.to_dict()
+        d = v.to_dict(); d["decision"] = dec
+        if rule: d["company_rule"] = rule[1]
         if pv is not None:
             d["preview"] = {"ok": pv.ok, "summary": pv.summary(), "verdict": pv.verdict(), "ms": pv.ms}
         print(json.dumps(d))
     else:
-        print(f"{v.decision.upper():5}  {v.verdict}  {', '.join(v.flags)}")
+        print(f"{dec.upper():5}  {v.verdict}  {', '.join(v.flags)}")
+        if rule: print(f"       - {rule[1]}")
         for r in v.reasons:
             print(f"       - {r}")
         if pv is not None:
             print(f"       preview ({pv.ms} ms): {pv.summary()}")
-    return {"allow": 0, "ask": 3, "block": 2}[v.decision]
+    return {"allow": 0, "ask": 3, "block": 2}[dec]
 
 
 if __name__ == "__main__":

@@ -1,5 +1,15 @@
 # Changes
 
+## 0.4.0
+- Company rules: write what agents must never do, or must ask about, in `/etc/veto/rules.json` or `~/.veto/rules.json`. The model and learning can't relax them. `veto rules` shows what is in force.
+- Only a person can switch Veto off. If an agent tries to stop or uninstall it, or change the settings that switch it on, Veto asks you first.
+- The setup now uses `"onFailure": "block"`, so Claude Code stops the action if the hook is missing or broken. Add it to your settings if you installed earlier.
+- No telemetry. ONNX Runtime, the library that runs the model, reports basic machine details to Microsoft by default from version 1.29. Veto now turns that off. In 0.3 and earlier you can do it yourself with `ORT_DISABLE_TELEMETRY=1`.
+- Session scopes (early, off unless `VETO_SESSIONS=1`): Veto asks before one session changes what another session is working on, unless you named it in this session. Shared notes don't count as your permission.
+- Early support for Codex, Gemini CLI, Cursor and Copilot CLI: `veto setup codex` prints the settings. Tested on the documented formats, not yet inside the apps.
+- A comparison with five other small guard models on the page.
+- The model is the same as in 0.3, so Veto keeps what it learned.
+
 ## 0.3.0
 - A retrained model. Earlier versions became too trusting in long work sessions: a long request, a lot of text just read, or a list of recent tools made harmful actions look safe. We found this in our own checks and corrected the numbers on our page.
 - The model no longer sees which tools ran before.

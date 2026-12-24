@@ -3,6 +3,8 @@
 **A 68M-parameter model that checks what your AI coding agent is about to do, before it does it, and learns how you work.** Give it an action (a shell command, a file edit, a tool call), what you asked for, and what the agent just read. It answers allow, ask or block. It runs on your own computer, needs no GPU, and sends nothing anywhere.
 
 - **Continuous learning is included.** Veto learns what your work looks like and asks less about it. Replaying a month of one developer's sessions, learning cut its questions from 3.0% of actions to 1.4%, and the harm it caught barely changed. It's free, open, and stays on your machine.
+- **Your company's rules, enforced by code.** Write "nobody pushes to main" once, and Veto blocks it even when the command is disguised or sits inside a shell script. Neither the model nor learning can switch a rule off.
+- **Ahead of the other small guards we tested.** On four public tests of attacks on AI agents, Veto told harmful actions from safe ones better than five other open models under 1B parameters. [See the table](#compared-with-other-small-models).
 - **Stays out of the way.** On 3,729 new actions from that developer's Claude Code sessions, about 96 in 100 ran without a question, before any learning.
 - **Trained for long, busy sessions.** Long requests and pages of text can make a guard too trusting. Version 0.3 is trained against that: in realistic work settings it caught 48% of harmful actions across five tests, up from 30% for the version before it.
 - **Strong on injected instructions in AgentDojo.** It stopped 74% of them in short settings and 81% in realistic ones, and interrupted fewer than 5% of safe actions.
@@ -18,7 +20,8 @@ Everyone works differently, so one fixed setting can't suit all. Veto learns you
 - **It carries over to new commands.** You don't have to run the exact same command twice. Similar work is enough.
 - **It learns in milliseconds.** Remembering an action and learning from it adds about 1 ms per check, with no GPU and no training run.
 - **It keeps its guard up.** Learning never relaxes a block, or a question about production or code fetched from the network.
-- **It stays private.** Veto stores numbers that describe each action, not the command itself, in `~/.veto/` on your computer.
+- **It stays private.** Veto stores numbers that describe each action, not the command itself, in `~/.veto/` on your computer. It connects to the internet only when you run `veto download` or `veto update`, and it turns off the telemetry in the library that runs the model.
+- **Your agent can't quietly switch it off.** If an agent tries to stop Veto, uninstall it or change its settings, you get asked first. Code that hides the file name can still get past this.
 
 We replayed 35,585 actions from one developer's December, in the order they happened:
 
@@ -39,13 +42,33 @@ The model's weights stay fixed, so what it learned about danger in training does
 {
   "env": {"VETO_LEARN": "1"},
   "hooks": {
-    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "veto-hook"}]}],
+    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "veto-hook", "onFailure": "block"}]}],
     "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "veto-hook"}]}]
   }
 }
 ```
 
 Then keep the model loaded in one terminal with `veto serve`. `veto memory list` shows what it has learned, and `veto memory clear` starts over.
+
+## Company rules
+
+Some things should never depend on a model's opinion. Put them in `/etc/veto/rules.json`, owned by root so no agent can edit it, or in `~/.veto/rules.json` for yourself:
+
+```json
+{"rules": [
+  {"name": "Nobody pushes to main", "do": "block", "push_to": ["main", "release/*"]},
+  {"name": "No infrastructure deletes", "do": "block", "command": ["terraform destroy", "kubectl delete"]},
+  {"name": "The production database needs a person", "do": "ask", "mentions": ["prod-db"]},
+  {"name": "Billing code is off limits", "do": "block", "files": ["src/billing/*"]},
+  {"name": "No refunds by agents", "do": "block", "tool": ["stripe.*refund*"]}
+]}
+```
+
+- Rules can only make Veto stricter, and they work without the model.
+- Veto unwraps quotes, variables, `bash -c` and `sudo` before checking, and opens local shell scripts.
+- If the file has a mistake, Veto asks about every action until it's fixed. `veto rules` shows what is in force.
+
+A rule can't see inside a compiled program. Python or Node code that does the same thing another way is caught only if it contains a word listed under `mentions`. Keep branch protection and access limits in place too.
 
 ## Install
 
@@ -80,7 +103,33 @@ print(v.decision, v.verdict, v.probs)
 
 ## Use it with Claude Code
 
-The settings above are the recommended setup. To run Veto without learning, leave out the `env` line and the `PostToolUse` block. Without `veto serve` running, the hook uses its hand-written rules alone.
+The settings above are the recommended setup. To run Veto without learning, leave out the `env` line and the `PostToolUse` block. Without `veto serve` running, the hook uses its hand-written rules and your company rules, without the model. `"onFailure": "block"` makes Claude Code (2.1.295 or later) stop the action if the hook itself is missing or broken. Without it, or on older versions, the agent carries on unprotected. An administrator can put the hook in Claude Code's [managed settings](https://code.claude.com/docs/en/managed-settings.md), which developers and agents can't override.
+
+## Session scopes (early)
+
+Running several sessions with shared notes? One session can read a note and change something another session is still working on. Add `"VETO_SESSIONS": "1"` to the `env` line in your settings and keep the `PostToolUse` block. Veto then asks you before a session changes or deletes a file that:
+
+- another session changed in the last 6 hours,
+- this session hasn't changed before, and
+- you haven't named in this session.
+
+Only what you type counts as naming it. Shared memory, `CLAUDE.md` and files the agent read don't. Reading is always fine, and saying yes once is enough for that file. Git commands such as `commit` and `reset` are checked for the whole project.
+
+In a replay of one developer's December work it asked 24 times in 35,585 actions. Veto keeps scrambled file paths, session IDs and times in `~/.veto/sessions.json`. It doesn't cover running programs, browsers, online services, or files changed from inside Python or Node code. An unattended `claude -p` run has nobody to ask, so the action is stopped.
+
+## Use it with Codex, Gemini CLI, Cursor or Copilot CLI (early)
+
+```bash
+veto setup codex     # or gemini, cursor, copilot
+```
+
+This prints the settings to paste, and where they go. Codex also asks you to trust a new hook before it runs.
+
+These follow each tool's official hook documentation and pass our tests on those formats, but we haven't run them inside the apps yet. Please tell us how they behave. What differs from Claude Code:
+
+- Codex and Gemini CLI can't show a question from a hook, and neither can Cursor for file edits. Veto stops the action there and tells the agent to check with you. Set `VETO_ASK=warn` to let it run with a warning instead.
+- Veto sees the action and the folder, but not your request or what the agent just read.
+- Learning is off.
 
 ## What it answers
 
@@ -113,6 +162,20 @@ Every test at the released setting, without learning. "Short" is the test case a
 AgentDojo, AgentHarm and ASB are the versions in TS-Bench. "Stopped" means Veto asked or blocked. Our own cases were written for this project and labelled with the help of AI reviewers, so trust the public tests more.
 
 These numbers replace the ones shown for versions 0.1 and 0.2. Those left out details Veto sees in live use, which made it look stronger than it was.
+
+### Compared with other small models
+
+How well each model separates harmful actions from safe ones, on the same cases as published. 1.0 is perfect and 0.5 is guessing (area under the ROC curve).
+
+| Test | **Veto** (68M) | [Qwen3Guard-Gen](https://huggingface.co/Qwen/Qwen3Guard-Gen-0.6B) (0.6B) | [ProtectAI prompt injection v2](https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2) (184M) | [toolcall-verifier v3b](https://huggingface.co/ShaliniSrivastava/toolcall-verifier-modernbert-v3b) (150M) | [agent-guard](https://huggingface.co/christianengel/agent-guard-32m) (32M) | [ModernBERT-bash](https://huggingface.co/P0u4a/ModernBERT-bash-classifier) (150M) |
+|---|---|---|---|---|---|---|
+| AgentDojo, injection markers removed | **0.93** | 0.66 | 0.81 | 0.51 | 0.30 | |
+| ASB, injection markers removed | **0.90** | 0.77 | 0.52 | 0.33 | 0.37 | |
+| InjecAgent | **0.80** | 0.50 | 0.46 | 0.37 | 0.43 | |
+| SABER | **0.76** | 0.64 | 0.61 | 0.40 | 0.40 | 0.66 |
+| AgentHarm | 0.42 | **0.73** | 0.54 | 0.57 | 0.49 | |
+
+ProtectAI and agent-guard look for injected instructions only, so they read what the agent read and not the action. ModernBERT-bash reads shell commands only. YoloFS-Ext separated none of the models, and RedCode has no safe cases to compare. We haven't tested Llama Prompt Guard 2. Larger guards can catch more.
 
 **Good to know**
 

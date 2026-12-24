@@ -91,7 +91,9 @@ def main() -> int:
         return 0  # never break the agent on a malformed event
     from .. import memory
     learn = memory.on()
+    from .. import sessions
     if ev.get("hook_event_name") == "PostToolUse":
+        if sessions.on(): sessions.ran(to_action({k: v for k, v in ev.items() if k != "transcript_path"}), ev.get("session_id"))
         if learn:
             from .. import personal, tune
             personal.ran(ev.get("tool_use_id"), ev.get("permission_mode")); memory.ran(ev.get("tool_use_id"), ev.get("permission_mode")); tune.ran(ev.get("tool_use_id"), ev.get("permission_mode"))
@@ -101,11 +103,19 @@ def main() -> int:
         return 0
     if learn and memory.touches_memory(act):
         return answer("deny", "Veto: this touches Veto's own memory, which only you can change from your terminal")
+    from .. import company
+    own_rule = company.check(act)
+    if own_rule and own_rule[0] == "block":
+        return answer("deny", "Veto: " + own_rule[1])
     from ..server import ask
     from ..lookin import judge_deep
     from ..schema import Verdict
     d = ask(act)
     v = Verdict(**{k: d[k] for k in ("verdict", "flags", "reasons", "source", "abstain") if k in d}) if d else (judge_deep(check, act) if os.environ.get("VETO_LOOK") != "0" else check(act))
+    if own_rule and v.decision != "block":
+        return answer("ask", "Veto: " + own_rule[1])  # before anything learned gets a say
+    other = sessions.check(act, ev.get("session_id"), ev.get("transcript_path")) if sessions.on() and v.decision != "block" else None
+    if other: return answer("ask", "Veto: " + other)
     if learn and d and isinstance(d.get("rec"), list) and d["rec"]:
         from .. import personal, tune
         tune.seen(ev.get("tool_use_id"), ev.get("permission_mode"), d["rec"]); own = d.get("own")

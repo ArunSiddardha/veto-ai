@@ -31,6 +31,7 @@ class Model:
         threads = int(os.environ.get("VETO_THREADS", "4"))
         self.onnx = os.path.exists(os.path.join(run, "model.onnx"))
         if self.onnx:
+            os.environ["ORT_DISABLE_TELEMETRY"] = "1"   # onnxruntime 1.29+ reports basic machine details to Microsoft unless this is set before it loads
             import onnxruntime as ort
             from tokenizers import Tokenizer
             self.tok = Tokenizer.from_file(os.path.join(run, "tokenizer.json"))   # the file itself holds the length limit, no padding
