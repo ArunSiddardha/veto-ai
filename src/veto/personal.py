@@ -26,7 +26,7 @@ import time
 from .tune import LO, PROMPTS, decide
 
 NEED, KEEP, DAYS, SHARE, FLOOR, BETA, NEAR, SOFT = 300, 5000, 30, 0.0175, 0.005, 60.0, 3, 0.1
-DIM = 256
+DIM, V02 = 256, "c250a0464dc56519"
 HEAD = struct.Struct("<dfBf"); SIZE = HEAD.size + 2 * DIM     # time, P(harm), forced by a rule or block, score (nan before learning), direction
 
 
@@ -35,10 +35,11 @@ def path() -> str:
 
 
 def space(p=None) -> str:
-    """Which memory model the remembered numbers belong to ("" when not noted)."""
+    """Which memory model the remembered numbers belong to ("" when nothing is remembered). 0.2.0 didn't note it, so unmarked ones are 0.2's."""
+    p = p or path()
     try:
-        with open((p or path()) + ".space") as f: return f.read(64)
-    except OSError: return ""
+        with open(p + ".space") as f: return f.read(64)
+    except OSError: return V02 if os.path.exists(p) else ""
 
 
 @contextlib.contextmanager

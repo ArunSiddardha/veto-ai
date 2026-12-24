@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "veto-ai"
-version = "0.2.1"
+version = "0.3.0"
 description = "A small local model that checks each action your AI coding agent is about to take."
 readme = "README.md"
 license = "Apache-2.0"

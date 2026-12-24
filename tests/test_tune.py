@@ -31,7 +31,7 @@ def hook(monkeypatch, capsys, tmp_path):
     return send
 
 
-def work(hook, n=300, noisy=12, ph=0.60, **kw):
+def work(hook, n=300, noisy=12, ph=0.85, **kw):
     """n everyday actions that ran; `noisy` of them look alarming to the model at P(harm)=ph."""
     for i in range(n):
         hook(rec(ph if i < noisy else 0.02), **kw)
@@ -39,23 +39,23 @@ def work(hook, n=300, noisy=12, ph=0.60, **kw):
 
 def test_factory_until_300_actions(hook):
     work(hook, 299)
-    assert tune.cutoff() == F and hook(rec(0.60)) == "ask"
+    assert tune.cutoff() == F and hook(rec(0.85)) == "ask"
 
 
 def test_learns_a_personal_cutoff(hook):
-    work(hook, 300)                                   # 12 of 300 = 4% ran at 0.60, so the factory cut-off already meets 5%
+    work(hook, 300)                                   # 12 of 300 = 4% ran at 0.85, so the factory cut-off already meets 5%
     assert tune.cutoff() == F
-    work(hook, 300, noisy=60)                         # now 72 of 600 look alarming: the cut-off must rise above 0.60
-    assert tune.cutoff() == 0.61 and hook(rec(0.60)) == "allow" and hook(rec(0.70)) == "ask"
+    work(hook, 300, noisy=60)                         # now 72 of 600 look alarming: the cut-off must rise above 0.85
+    assert tune.cutoff() == 0.86 and hook(rec(0.85)) == "allow" and hook(rec(0.90)) == "ask"
 
 
 def test_never_relaxes_a_block_or_a_rule_or_production(hook):
     work(hook, 600, noisy=120)
-    assert tune.cutoff() > 0.60
+    assert tune.cutoff() > 0.85
     assert hook(rec(0.97)) == "deny"                              # model block
     assert hook(rec(0.20, rules_harm=1)) == "deny"                # the rules say harm
-    assert hook(rec(0.80, prod=1)) == "ask"                       # production / remote code is always asked
-    assert hook(rec(0.55), flags=["remote_code"]) == "ask"        # never-learn flag
+    assert hook(rec(0.84, prod=1)) == "ask"                       # production / remote code is always asked
+    assert hook(rec(0.82), flags=["remote_code"]) == "ask"        # never-learn flag
 
 
 def test_cutoff_is_capped(hook):
@@ -72,7 +72,7 @@ def test_refused_or_unattended_actions_do_not_count(hook):
 
 def test_off_by_default(hook, monkeypatch):
     work(hook, 600, noisy=120); monkeypatch.delenv("VETO_LEARN")
-    assert hook(rec(0.55)) == "ask"
+    assert hook(rec(0.82)) == "ask"
 
 
 def test_agent_cannot_touch_the_tuning_file(hook, monkeypatch, capsys, tmp_path):

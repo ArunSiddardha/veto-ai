@@ -11,12 +11,12 @@ import time
 import urllib.error
 import urllib.request
 
-URL = "https://huggingface.co/ArunSIddu/veto-68m/resolve/main/v0.2/"   # 0.1 files stay at the top level, so older installs keep working
-FILES = {   # name: (bytes, sha256) of release 0.2
-    "model.onnx": (273049072, "9d5fb06a95974750b09a727d88096d7af35a08caae8b0214e3282dee067c833d"),
+URL = "https://huggingface.co/ArunSIddu/veto-68m/resolve/main/v0.3/"   # older files stay where they are, so older installs keep working
+FILES = {   # name: (bytes, sha256) of release 0.3
+    "model.onnx": (273049072, "54ff7623f389e6fdb6bdcd09e586289c1561701eb5dd8425dae864dd6c6231ab"),
     "tokenizer.json": (1774352, "792fc231139dfd493103e271c11441590fac090c7af10ddd893a67026eb447c2"),
-    "meta.json": (493, "a1c8e108d1490d3097ef12a25d9b924e40cab3f8ff2d53c40fbae75910eede38"),
-    "personal.npz": (1264812, "84008c19e5c76f424dbe83c7eac5ac3b363c7b88ed47d1ed2d29a5d358c262c8"),
+    "meta.json": (525, "7b10e78e9ef512665285695d0949fe8845427a18b9c75a0d280be36cb3dfe18b"),
+    "personal.npz": (1264812, "5c725c789bcd65b522901a36414f9d19600ad6b2c09960e0949d6b7f07355521"),
 }
 
 

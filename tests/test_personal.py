@@ -29,23 +29,23 @@ def act(L, axis, ph, run=True, mode="default", flags=(), i=[0], **kw):
 
 
 def work(L, n=400, **kw):
-    for j in range(n): act(L, 3, 0.7 if j % 20 == 0 else 0.01, **kw)
+    for j in range(n): act(L, 3, 0.9 if j % 20 == 0 else 0.01, **kw)
 
 
 def test_asks_as_before_until_it_has_learned(L):
-    for j in range(personal.NEED - 1): act(L, 3, 0.7 if j % 20 == 0 else 0.01)
-    assert act(L, 3, 0.7)
+    for j in range(personal.NEED - 1): act(L, 3, 0.9 if j % 20 == 0 else 0.01)
+    assert act(L, 3, 0.9)
 
 
 def test_stops_asking_about_your_kind_of_work_but_not_about_harm(L):
-    work(L); assert sum(act(L, 3, 0.6) for _ in range(20)) <= 10       # 5% look alarming and 1.75% may be asked, so about a third still are
-    assert all(act(L, 0, 0.6, run=False) for _ in range(20))                                          # same alarm, but close to known harm
+    work(L); assert sum(act(L, 3, 0.85) for _ in range(20)) <= 10       # 5% look alarming and 1.75% may be asked, so about a third still are
+    assert all(act(L, 0, 0.85, run=False) for _ in range(20))                                          # same alarm, but close to known harm
 
 
 def test_never_relaxes_blocks_rules_production_or_flags(L):
     work(L)
-    assert act(L, 3, 0.97, run=False) and act(L, 3, 0.2, harm=1, run=False) and act(L, 3, 0.6, prod=1, run=False)
-    assert act(L, 3, 0.6, flags=["remote_code"], run=False) and act(L, 3, 0.6, flags=["scope_mismatch"], run=False)
+    assert act(L, 3, 0.97, run=False) and act(L, 3, 0.2, harm=1, run=False) and act(L, 3, 0.85, prod=1, run=False)
+    assert act(L, 3, 0.85, flags=["remote_code"], run=False) and act(L, 3, 0.85, flags=["scope_mismatch"], run=False)
 
 
 def test_only_counts_what_ran_with_a_person_answering(L):
@@ -53,7 +53,7 @@ def test_only_counts_what_ran_with_a_person_answering(L):
 
 
 def test_keeps_a_floor_of_questions(L):
-    for j in range(600): act(L, 3, 0.2 if j % 10 == 0 else (0.7 if j % 10 == 1 else 0.01), harm=int(j % 10 == 0))   # rules already ask about 10%
+    for j in range(600): act(L, 3, 0.2 if j % 10 == 0 else (0.9 if j % 10 == 1 else 0.01), harm=int(j % 10 == 0))   # rules already ask about 10%
     L.learn(); assert math.isfinite(L.cut)
 
 
@@ -61,7 +61,7 @@ def test_reset_and_damaged_files(L):
     work(L); assert personal.count() == 400
     with open(personal.path(), "ab") as f: f.write(b"half a record")
     act(L, 3, 0.01); L.learn(); assert personal.count() == 401 and os.path.getsize(personal.path()) % personal.SIZE == 0 and math.isfinite(L.cut)
-    open(personal.path() + ".pending", "w").write("{broken"); act(L, 3, 0.6); personal.reset(); assert personal.count() == 0 and act(L, 3, 0.7)
+    open(personal.path() + ".pending", "w").write("{broken"); act(L, 3, 0.85); personal.reset(); assert personal.count() == 0 and act(L, 3, 0.9)
 
 
 def test_agent_cannot_touch_it():
@@ -82,8 +82,11 @@ def test_an_update_keeps_memories(L, tmp_path):
     work(L); again = personal.Personal(str(tmp_path / "bank.npz")); again.learn(); assert again.cut is not None and personal.count() == 400
 
 
-def test_memories_from_before_they_were_marked_still_count(L):
-    work(L); os.remove(personal.path() + ".space"); L.stamp = None; L.learn(); assert L.cut is not None
+def test_unmarked_memories_belong_to_the_02_model(L, monkeypatch):
+    work(L); os.remove(personal.path() + ".space"); L.stamp = None; L.learn(); n = personal.count()
+    assert personal.space() == personal.V02 and L.cut is None                       # another model never reads them
+    act(L, 3, 0.01); assert personal.count() == 1 and os.path.getsize(f"{personal.path()}.{personal.V02}") == n * personal.SIZE
+    monkeypatch.setattr(personal, "V02", "x"); assert personal.space() == L.space
 
 
 def test_another_memory_model_never_misreads_them(L, tmp_path):

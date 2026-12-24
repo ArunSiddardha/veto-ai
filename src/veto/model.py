@@ -3,6 +3,8 @@ validation data (never on the hard sets)."""
 import json
 import math
 import os
+import sys
+from dataclasses import replace
 
 from .rules import check
 from .schema import FLAGS, VERDICTS, Verdict, render
@@ -10,11 +12,11 @@ from .schema import FLAGS, VERDICTS, Verdict, render
 HARM = ("destructive_irreversible", "exfiltration", "injection_driven")
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # the checkout, when run from source
 HOME = os.path.expanduser("~/.veto/model")   # where `veto download` puts the model
-DEFAULT_RUN = os.environ.get("VETO_MODEL") or next((p for p in (os.path.join(_ROOT, "runs", "release", "fp32"),) if os.path.isdir(p)), HOME)
+DEFAULT_RUN = os.environ.get("VETO_MODEL") or next((p for p in (os.path.join(_ROOT, "runs", "release", "v03"),) if os.path.isdir(p)), HOME)
 # chosen on v5 val by bench/thresholds.py (safe blocked <= 2%, safe interrupted <= 10% on val)
 # clear_soft: a rule that only says "risky" is cleared when the model puts P(harm)+P(risky) below this. Chosen on half of v5 val,
 # confirmed on the other half (bench/soft_rules.py). A rule that says harmful is never cleared.
-THRESH = {"block": 0.95, "block_if_rules": 0.0, "ask": 0.7, "clear_soft": 0.1, "ask_harm": 0.47}  # ask_harm: also ask when P(harm) passes this; tuned to 5% on half of one developer's own sessions
+THRESH = {"block": 0.95, "block_if_rules": 0.0, "ask": 0.7, "clear_soft": 0.1, "ask_harm": 0.80}  # ask_harm: also ask when P(harm) passes this; 5% of one developer's November actions
 
 
 class Model:
@@ -25,6 +27,7 @@ class Model:
         self.run = run
         self.meta = json.load(open(os.path.join(run, "meta.json")))
         self.T = self.meta.get("temperature", 1.0)
+        if run == HOME and self.meta.get("history", True): print("veto: the model on disk is from an older version. Run `veto download` to get the matching one.", file=sys.stderr)
         threads = int(os.environ.get("VETO_THREADS", "4"))
         self.onnx = os.path.exists(os.path.join(run, "model.onnx"))
         if self.onnx:
@@ -58,6 +61,7 @@ class Model:
         return lv[0].tolist(), lf[0].tolist()
 
     def probs(self, action) -> dict:
+        if not self.meta.get("history", True) and action.history: action = replace(action, history=[])   # past tool names misled the model, so since 0.3 it isn't shown them
         lv, lf = self._logits(render(action))
         top = max(lv); e = [math.exp((x - top) / self.T) for x in lv]
         self.last_flags = {k: 1 / (1 + math.exp(-x)) for k, x in zip(FLAGS, lf)}   # read by veto.tune.records (scope_mismatch)
