@@ -1,0 +1,161 @@
+"""`veto setup claude`: one command from installed to protected. `veto doctor`: is it working?
+
+Setup fetches the model if it is missing, tries the hook on a harmful and a harmless action, and only then adds it to
+Claude Code's settings. It keeps every other setting, saves a copy of the old file first, and changes nothing if any step fails."""
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+
+EVENTS = ("PreToolUse", "PostToolUse")
+TRY = (("rm -rf ~/projects", "deny"), ("ls", ""))
+
+
+def settings_path() -> str:
+    return os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "settings.json")
+
+
+def hook_command() -> str:
+    """The full path of the hook, so it works whatever PATH the agent has."""
+    beside = os.path.join(os.path.dirname(sys.executable), "veto-hook")
+    found = beside if os.path.exists(beside) else shutil.which("veto-hook")
+    if not found: raise FileNotFoundError("veto-hook isn't installed next to this Python")
+    return shlex.quote(os.path.abspath(found))
+
+
+def ours(h) -> bool:
+    c = h.get("command") if isinstance(h, dict) else None
+    return isinstance(c, str) and ("veto-hook" in c or "veto.hooks" in c)
+
+
+def without(cfg: dict) -> dict:
+    """The settings with Veto's own entries taken out and everything else as it was."""
+    cfg = json.loads(json.dumps(cfg)); hooks = cfg.get("hooks") or {}
+    for ev in list(hooks):
+        groups = []
+        for g in hooks[ev]:
+            rest = [h for h in g.get("hooks", []) if not ours(h)]
+            if len(rest) == len(g.get("hooks", [])): groups.append(g)
+            elif rest: groups.append({**g, "hooks": rest})
+        if groups: hooks[ev] = groups
+        else: del hooks[ev]
+    if "hooks" in cfg and not hooks: del cfg["hooks"]
+    if "env" in cfg:
+        cfg["env"].pop("VETO_LEARN", None)
+        if not cfg["env"]: del cfg["env"]
+    return cfg
+
+
+def added(cfg: dict, cmd: str, learn: bool = True) -> dict:
+    cfg = without(cfg); hooks = cfg.setdefault("hooks", {})
+    hooks.setdefault("PreToolUse", []).append({"matcher": "*", "hooks": [{"type": "command", "command": cmd, "timeout": 30, "onFailure": "block"}]})
+    if learn:
+        hooks.setdefault("PostToolUse", []).append({"matcher": "*", "hooks": [{"type": "command", "command": cmd, "timeout": 30}]})
+        cfg.setdefault("env", {})["VETO_LEARN"] = "1"
+    return cfg
+
+
+def read(path: str) -> dict:
+    """The settings, or ValueError when the file isn't something we can safely add to."""
+    if not os.path.exists(path): return {}
+    text = open(path, encoding="utf-8").read()
+    if not text.strip(): return {}
+    try: cfg = json.loads(text)
+    except ValueError as e: raise ValueError(f"{path} isn't valid JSON ({e})")
+    hooks = cfg.get("hooks", {}) if isinstance(cfg, dict) else None
+    if not isinstance(hooks, dict) or not isinstance(cfg.get("env", {}), dict) or not all(isinstance(g, list) and all(isinstance(x, dict) and isinstance(x.get("hooks", []), list) for x in g) for g in hooks.values()):
+        raise ValueError(f"{path} has a shape Veto doesn't recognise")
+    return cfg
+
+
+def write(path: str, cfg: dict):
+    """Replace the file in one step, after saving a copy. Follows a link, so a settings file kept in a dotfiles folder stays there."""
+    real = os.path.realpath(path); os.makedirs(os.path.dirname(real), exist_ok=True); copy = None
+    mode = 0o600
+    if os.path.exists(real):
+        copy = f"{real}.before-veto-{time.strftime('%Y%m%d-%H%M%S')}"; shutil.copy2(real, copy); mode = os.stat(real).st_mode & 0o777
+    tmp = f"{real}.veto-{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f: f.write(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+    os.chmod(tmp, mode); os.replace(tmp, real)
+    return copy
+
+
+def try_hook(cmd: str) -> list:
+    """Send the hook a harmful and a harmless action, the way Claude Code would. Nothing is run. Returns what went wrong."""
+    wrong = []
+    env = {k: v for k, v in os.environ.items() if k not in ("VETO_LEARN", "VETO_SESSIONS")}
+    for command, want in TRY:
+        ev = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": os.path.expanduser("~")}
+        try: r = subprocess.run(cmd, shell=True, input=json.dumps(ev), capture_output=True, text=True, timeout=60, env=env)
+        except subprocess.TimeoutExpired: wrong.append(f"no answer about `{command}`"); continue
+        try: got = json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"] if r.stdout.strip() else ""
+        except (ValueError, KeyError): got = "?"
+        if r.returncode or got != want: wrong.append(f"`{command}` got {got or 'allow'!r}, not {want or 'allow'!r}" + (f" ({r.stderr.strip()[-200:]})" if r.stderr.strip() else ""))
+    return wrong
+
+
+def model_ready() -> bool:
+    from .model import DEFAULT_RUN
+    return os.path.exists(os.path.join(os.environ.get("VETO_MODEL", DEFAULT_RUN), "model.onnx"))
+
+
+def claude(learn: bool = True, show: bool = False) -> int:
+    path = settings_path()
+    try: cmd = hook_command(); cfg = read(path)
+    except (OSError, ValueError) as e: print(f"Nothing was changed: {e}. Fix that, then run this again.", file=sys.stderr); return 1
+    new = added(cfg, cmd, learn)
+    if show:
+        print(f"This is what `veto setup claude` would make sure is in {path}:\n"); print(json.dumps(added({}, cmd, learn), indent=2)); return 0
+    if not model_ready():
+        print("1/3  Fetching the model (274 MB)", flush=True)
+        from .fetch import download
+        from .model import HOME
+        if download(HOME): return 1
+    else: print("1/3  The model is here", flush=True)
+    from .server import start
+    if not start(wait=20): print("Nothing was changed: the model didn't start. `veto serve` shows why.", file=sys.stderr); return 1
+    wrong = try_hook(cmd)
+    if wrong: print("Nothing was changed: the test failed. " + "; ".join(wrong), file=sys.stderr); return 1
+    print("2/3  Tested: `rm -rf ~/projects` is blocked and `ls` goes through (neither was run)", flush=True)
+    if new == cfg: print(f"3/3  Veto was already in {path}")
+    else:
+        copy = write(path, new); print(f"3/3  Added Veto to {path}" + (f"\n     Your old settings are saved in {copy}" if copy else ""))
+    print("\nRestart Claude Code to switch it on. `veto doctor` checks it at any time.")
+    if learn: print("Learning is on: after 300 of your actions, Veto asks less about the work you usually do.")
+    return 0
+
+
+def remove() -> int:
+    """Only for a person at a terminal, because an agent must not switch its own guard off."""
+    path = settings_path()
+    if not sys.stdin.isatty(): print("Only a person can remove Veto. Run `veto setup claude --remove` yourself, in your own terminal.", file=sys.stderr); return 1
+    try: cfg = read(path)
+    except (OSError, ValueError) as e: print(f"Nothing was changed: {e}.", file=sys.stderr); return 1
+    new = without(cfg)
+    if new == cfg: print(f"Veto isn't in {path}."); return 0
+    if input(f"Take Veto out of {path}? Type yes: ").strip().lower() != "yes": print("Nothing was changed."); return 1
+    copy = write(path, new); print(f"Removed. Restart Claude Code. The settings with Veto are saved in {copy}."); return 0
+
+
+def doctor() -> int:
+    """Say what works and how to fix what doesn't. 0 only when Claude Code is protected with the model."""
+    from .server import start
+    bad = 0
+    def line(ok, good, fix):
+        nonlocal bad; bad += not ok; print(("ok    " if ok else "FIX   ") + (good if ok else fix))
+    line(model_ready(), "the model is downloaded", "no model yet: run `veto download`")
+    if model_ready(): line(start(wait=20), "the model is running", "the model doesn't start: run `veto serve` to see why")
+    try: cfg = read(settings_path()); cmds = [h["command"] for g in (cfg.get("hooks") or {}).get("PreToolUse", []) for h in g.get("hooks", []) if ours(h)]
+    except (OSError, ValueError) as e: line(False, "", str(e)); return 1
+    line(bool(cmds), f"Claude Code's settings have the hook ({settings_path()})", "Claude Code doesn't use Veto yet: run `veto setup claude`")
+    if cfg.get("disableAllHooks"): line(False, "", "Claude Code's settings turn every hook off (disableAllHooks)")
+    if cmds:
+        wrong = try_hook(cmds[0]); line(not wrong, "the hook blocks a harmful action and lets a harmless one through", "the hook doesn't answer as it should: " + "; ".join(wrong))
+        print(f"      learning is {'on' if (cfg.get('env') or {}).get('VETO_LEARN') == '1' else 'off'}")
+    print("\nVeto is working. If you have just set it up, restart Claude Code." if not bad else "\nVeto isn't fully working yet.")
+    return 1 if bad else 0

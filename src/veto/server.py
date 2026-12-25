@@ -1,8 +1,10 @@
 """veto serve: keep the model loaded and answer judge requests over a local Unix socket (one JSON object per line).
-Hooks connect to it; if it isn't running they fall back to the rules alone."""
+Hooks start it when it isn't running, and it stops by itself after four hours without work.
+If it can't start, the hooks fall back to the rules alone."""
 import json
 import os
 import socketserver
+import subprocess
 import sys
 import time
 
@@ -12,7 +14,8 @@ SOCK = os.environ.get("VETO_SOCK", os.path.expanduser("~/.veto/veto.sock"))
 FIELDS = set(Action.__dataclass_fields__)
 
 
-def main():
+def main(idle: float = 0):
+    if up(): print(f"veto is already serving on {SOCK}", flush=True); return 0
     from .model import Model
     from .tune import records
     model = Model()
@@ -25,7 +28,7 @@ def main():
     class H(socketserver.StreamRequestHandler):
         def handle(self):
             for line in self.rfile:
-                t0 = time.time()
+                t0 = S.used = time.time()
                 try:
                     a = Action(**{k: v for k, v in json.loads(line).items() if k in FIELDS and v is not None})
                     model.trace = [] if own else None
@@ -37,17 +40,63 @@ def main():
                     d = {"error": str(e)[:200]}
                 self.wfile.write((json.dumps(d) + "\n").encode()); self.wfile.flush()
 
+    class S(socketserver.UnixStreamServer):
+        used = time.time()
+        def service_actions(self):
+            if idle and time.time() - S.used > idle: self._BaseServer__shutdown_request = True   # nobody has asked for a while: give the memory back
+
     os.makedirs(os.path.dirname(SOCK), mode=0o700, exist_ok=True)   # your own folder, so no other user can answer for Veto
     if os.path.exists(SOCK):
         os.unlink(SOCK)
-    with socketserver.UnixStreamServer(SOCK, H) as s:
+    with S(SOCK, H) as s:
         print(f"veto serving on {SOCK}", flush=True)
+        mine = os.stat(SOCK).st_ino
         s.serve_forever()
+        if os.path.exists(SOCK) and os.stat(SOCK).st_ino == mine: os.unlink(SOCK)
 
 
-def ask(action: Action, timeout: float = 1.0):
-    """Client: returns the server's verdict dict, or None if the server isn't running."""
+def up() -> bool:
+    """True when a server answers. A socket file left behind by a crash doesn't count."""
     import socket
+    if not os.path.exists(SOCK): return False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c: c.settimeout(1); c.connect(SOCK)
+        return True
+    except OSError: return False
+
+
+def start(wait: float = 4.0) -> bool:
+    """Start the server in the background if it isn't running, and wait for it. One try a minute, so a broken install never slows every action."""
+    if up(): return True
+    from .setup import model_ready
+    if not model_ready(): return False
+    home = os.path.dirname(SOCK); os.makedirs(home, mode=0o700, exist_ok=True); lock = SOCK + ".starting"
+    try:
+        if time.time() - os.path.getmtime(lock) > 60: os.unlink(lock)
+    except OSError: pass
+    try:
+        os.close(os.open(lock, os.O_CREAT | os.O_EXCL, 0o600))
+        with open(os.path.join(home, "serve.log"), "w") as log:   # its own session, so closing the agent doesn't stop it; its own folder, so no project file is imported
+            subprocess.Popen([sys.executable, "-m", "veto.cli", "serve", "--idle", "4"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=home, start_new_session=True)
+    except FileExistsError:   # someone else is starting it, or it failed less than a minute ago
+        try:
+            if time.time() - os.path.getmtime(lock) > wait: return False
+        except OSError: pass
+    except OSError: return False
+    end = time.time() + wait
+    while time.time() < end:
+        if up():
+            try: os.unlink(lock)
+            except OSError: pass
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def ask(action: Action, timeout: float = 1.0, begin: bool = False):
+    """Client: returns the server's verdict dict, or None if the server isn't running. `begin` starts it first (the hooks do)."""
+    import socket
+    if begin and os.environ.get("VETO_START") != "0": start()
     if not os.path.exists(SOCK):
         return None
     try:

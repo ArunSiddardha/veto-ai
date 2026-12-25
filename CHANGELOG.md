@@ -1,5 +1,13 @@
 # Changes
 
+## 0.5.0
+- One command installs Veto and sets Claude Code up: see Install on the page. The old install command failed on Macs with only Apple's or Homebrew's own Python; the script makes a separate environment instead.
+- `veto setup claude` adds the hook to your settings. It tests Veto first, saves a copy of the old file, and changes nothing if any step fails. `--remove` takes it out, and only a person can run that.
+- `veto doctor` checks that everything works and says how to fix what doesn't.
+- No second terminal: the hook starts the model by itself, and it stops after four hours without work.
+- `AGENTS.md`: instructions your coding agent can follow to set Veto up for you.
+- The model is the same as in 0.3, so Veto keeps what it learned.
+
 ## 0.4.0
 - Company rules: write what agents must never do, or must ask about, in `/etc/veto/rules.json` or `~/.veto/rules.json`. The model and learning can't relax them. `veto rules` shows what is in force.
 - Only a person can switch Veto off. If an agent tries to stop or uninstall it, or change the settings that switch it on, Veto asks you first.

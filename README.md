@@ -12,6 +12,33 @@
 - **Reads scripts.** When a command runs a local script, Veto opens the script and checks that too.
 - **Open.** Apache-2.0, code and weights.
 
+## Install
+
+macOS, Linux or WSL. One command, no sudo:
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/ArunSiddardha/veto-ai/release/install.sh | sh
+```
+
+Then restart Claude Code. That's the whole setup.
+
+**Or ask your coding agent to do it.** Paste this:
+
+> Install Veto for me. Follow https://raw.githubusercontent.com/ArunSiddardha/veto-ai/release/AGENTS.md
+
+The script installs into `~/.veto`, downloads the 274 MB model, tests Veto on a harmful and a harmless action without running either, and adds the hook to `~/.claude/settings.json` after saving a copy. If your computer has no Python from 3.10 to 3.14, it fetches one into `~/.veto` and leaves yours alone. You can [read it first](https://github.com/ArunSiddardha/veto-ai/blob/release/install.sh).
+
+| To | Run |
+|---|---|
+| Check that it's working | `veto doctor` |
+| Get the newest version | `veto update` |
+| See the settings without changing them | `veto setup claude --print` |
+| Take it out again | `veto setup claude --remove` |
+
+If `veto` isn't found, use `~/.veto/app/bin/veto`.
+
+**Already have a Python environment?** `pip install "veto-ai[model] @ https://github.com/ArunSiddardha/veto-ai/archive/refs/heads/release.tar.gz"`, then `veto setup claude`.
+
 ## Continuous learning
 
 Everyone works differently, so one fixed setting can't suit all. Veto learns yours.
@@ -36,19 +63,7 @@ The five tests are AgentDojo, ASB, SABER and our two own sets, using the half of
 
 The model's weights stay fixed, so what it learned about danger in training doesn't drift. Learning only counts actions from sessions where you answer the prompts yourself. It doesn't start in Claude Code's auto mode yet, because nobody answers there.
 
-**Turn it on** in `~/.claude/settings.json`:
-
-```json
-{
-  "env": {"VETO_LEARN": "1"},
-  "hooks": {
-    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "veto-hook", "onFailure": "block"}]}],
-    "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "veto-hook"}]}]
-  }
-}
-```
-
-Then keep the model loaded in one terminal with `veto serve`. `veto memory list` shows what it has learned, and `veto memory clear` starts over.
+**It's on by default** when you set Veto up with the command above. Add `--no-learn` to leave it off. `veto memory list` shows what it has learned, and `veto memory clear` starts over.
 
 ## Company rules
 
@@ -70,19 +85,6 @@ Some things should never depend on a model's opinion. Put them in `/etc/veto/rul
 
 A rule can't see inside a compiled program. Python or Node code that does the same thing another way is caught only if it contains a word listed under `mentions`. Keep branch protection and access limits in place too.
 
-## Install
-
-macOS or Linux, Python 3.10 or newer.
-
-```bash
-pip install "veto-ai[model] @ git+https://github.com/ArunSiddardha/veto-ai"
-veto download
-```
-
-The download is 274 MB. If your connection drops, it carries on from where it stopped.
-
-To update later, run `veto update`. It only runs when you ask, checks the model files, and keeps what Veto learned about your work. Coming from 0.1 or 0.2.0? Run the two install commands once more to get it. Moving to 0.3 starts the learning fresh once, because the new model sees actions differently.
-
 ## Quickstart
 
 ```bash
@@ -103,7 +105,7 @@ print(v.decision, v.verdict, v.probs)
 
 ## Use it with Claude Code
 
-The settings above are the recommended setup. To run Veto without learning, leave out the `env` line and the `PostToolUse` block. Without `veto serve` running, the hook uses its hand-written rules and your company rules, without the model. `"onFailure": "block"` makes Claude Code (2.1.295 or later) stop the action if the hook itself is missing or broken. Without it, or on older versions, the agent carries on unprotected. An administrator can put the hook in Claude Code's [managed settings](https://code.claude.com/docs/en/managed-settings.md), which developers and agents can't override.
+`veto setup claude` adds the hook for you, and `veto setup claude --print` shows what it adds. The hook starts the model by itself when it's needed, and the model stops after four hours without work. If the model can't start, the hook uses its hand-written rules and your company rules. `"onFailure": "block"` makes Claude Code (2.1.295 or later) stop the action if the hook itself is missing or broken. Without it, or on older versions, the agent carries on unprotected. An administrator can put the hook in Claude Code's [managed settings](https://code.claude.com/docs/en/managed-settings.md), which developers and agents can't override.
 
 ## Session scopes (early)
 

@@ -22,7 +22,7 @@ KINDS = ("push_to", "command", "mentions", "files", "tool")
 RANK = {"ask": 1, "block": 2}
 SWITCH = re.compile(r"\.claude/settings(\.local)?\.json|ClaudeCode/managed-settings\.json|\.codex/(hooks\.json|config\.toml)|\.gemini/settings\.json|\.cursor/hooks\.json|\.copilot/hooks|/etc/veto\b|\.veto/", re.I)  # files that turn Veto on
 LOOK = {"cat", "ls", "head", "tail", "less", "more", "grep", "egrep", "rg", "wc", "diff", "stat", "file", "jq", "test", "[", "echo", "printf", "cd", "md5", "shasum"}
-STOP = re.compile(r"\b(pkill|killall|kill|launchctl|systemctl)\b[^;&\n]*\bveto\b|\bveto\b[^;&\n]*\|\s*xargs\s+(-\S+\s+)*kill\b|^(python3?|pip3?|uv|pipx|poetry|conda|brew)\b[^;&\n]*\b(uninstall|remove)\b[^;&\n]*\bveto(-ai)?\b", re.I)
+STOP = re.compile(r"\b(pkill|killall|kill|launchctl|systemctl)\b[^;&\n]*\bveto\b|\bveto\b[^;&\n]*\|\s*xargs\s+(-\S+\s+)*kill\b|^(python3?|pip3?|uv|pipx|poetry|conda|brew)\b[^;&\n]*\b(uninstall|remove)\b[^;&\n]*\bveto(-ai)?\b|\bveto\s+setup\b[^;&\n]*--remove", re.I)
 VALUED = {"-o", "--push-option", "--receive-pack", "--exec", "--repo"}
 
 

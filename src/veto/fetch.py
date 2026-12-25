@@ -76,7 +76,7 @@ def download(home: str, tries: int = 8, url: str = URL, files: dict = FILES) -> 
             time.sleep(min(30, 2 ** (tries - left + 1)))
 
 
-SOURCE = "veto-ai[model] @ git+https://github.com/ArunSiddardha/veto-ai"
+SOURCE = "veto-ai[model] @ https://github.com/ArunSiddardha/veto-ai/archive/refs/heads/release.tar.gz"   # no git needed
 
 
 def update(run=subprocess.run) -> int:

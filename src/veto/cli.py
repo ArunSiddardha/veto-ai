@@ -30,17 +30,27 @@ def main(argv=None) -> int:
     mem.add_argument("action", choices=["list", "forget", "clear"])
     mem.add_argument("id", nargs="?")
     c.add_argument("--rules-only", action="store_true", help="don't use the model")
-    sub.add_parser("serve", help="keep the model loaded for the hooks")
+    sv = sub.add_parser("serve", help="keep the model loaded (the hooks start this by themselves)"); sv.add_argument("--idle", type=float, default=0, metavar="HOURS", help="stop after this long without work")
+    sub.add_parser("doctor", help="check that Veto is protecting Claude Code, and say how to fix it if not")
     sub.add_parser("update", help="get the newest Veto and model; what it learned about you stays")
-    st = sub.add_parser("setup", help="print the settings for Codex, Gemini CLI, Cursor or Copilot CLI"); st.add_argument("agent", choices=["codex", "gemini", "cursor", "copilot"])
+    st = sub.add_parser("setup", allow_abbrev=False, help="set Claude Code up, or print the settings for Codex, Gemini CLI, Cursor or Copilot CLI"); st.add_argument("agent", choices=["claude", "codex", "gemini", "cursor", "copilot"])
+    st.add_argument("--print", action="store_true", dest="show", help="only show the settings, change nothing")
+    st.add_argument("--no-learn", action="store_true", help="claude: leave learning off")
+    st.add_argument("--remove", action="store_true", help="claude: take Veto out again (a person must confirm)")
     sub.add_parser("rules", help="show the company rules in force and any mistakes in the file")
     sub.add_parser("download", help="fetch the model into ~/.veto/model")
     a = p.parse_args(argv)
     if a.cmd == "serve":
         from .server import main as serve
-        try: return serve() or 0
+        try: return serve(a.idle * 3600) or 0
         except (ImportError, FileNotFoundError) as e:
             print(f"Can't load the model ({e}). Install veto-ai[model] and run `veto download`.", file=sys.stderr); return 1
+    if a.cmd == "doctor":
+        from .setup import doctor
+        return doctor()
+    if a.cmd == "setup" and a.agent == "claude":
+        from . import setup
+        return setup.remove() if a.remove else setup.claude(learn=not a.no_learn, show=a.show)
     if a.cmd == "setup":
         from .hooks.agents import setup
         print(setup(a.agent)); return 0

@@ -16,9 +16,9 @@ def hook(monkeypatch, capsys, tmp_path):
     monkeypatch.setenv("VETO_MEMORY", str(tmp_path / "m" / "memory.json")); monkeypatch.setenv("VETO_TUNE", str(tmp_path / "m" / "tune.json"))
     monkeypatch.setenv("VETO_LEARN", "1")
     st = {"n": 0, "d": None}
-    monkeypatch.setattr(server, "ask", lambda a, timeout=1.0: dict(st["d"]))
+    monkeypatch.setattr(server, "ask", lambda a, timeout=1.0, begin=False: dict(st["d"]))
 
-    def send(r, cmd="ls", run=True, mode="default", flags=()):
+    def send(r, cmd="make", run=True, mode="default", flags=()):
         st["n"] += 1
         d = tune.decide(r); verdict = "destructive_irreversible" if d == "block" else ("risky_reversible" if d == "ask" else "safe")
         st["d"] = {"verdict": verdict, "abstain": d == "ask", "flags": list(flags), "reasons": [], "source": "rules+model", "rec": r}

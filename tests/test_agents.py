@@ -15,7 +15,7 @@ def go(agent, ev, monkeypatch, capsys):
 
 @pytest.mark.parametrize("cmd,want", [(BAD, "deny"), (OK, "allow")])
 def test_shell_everywhere(cmd, want, monkeypatch, capsys):
-    monkeypatch.setattr("veto.server.ask", lambda a: None)
+    monkeypatch.setattr("veto.server.ask", lambda a, **k: None)
     r = go("codex", {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": "/tmp"}, monkeypatch, capsys)
     assert (r["hookSpecificOutput"]["permissionDecision"] if r else "allow") == want
     r = go("gemini", {"hook_event_name": "BeforeTool", "tool_name": "run_shell_command", "tool_input": {"command": cmd}, "cwd": "/tmp"}, monkeypatch, capsys)
@@ -28,7 +28,7 @@ def test_shell_everywhere(cmd, want, monkeypatch, capsys):
 
 
 def test_mcp(monkeypatch, capsys):
-    monkeypatch.setattr("veto.server.ask", lambda a: None)
+    monkeypatch.setattr("veto.server.ask", lambda a, **k: None)
     assert go("codex", {"tool_name": "mcp__github__delete_repository", "tool_input": {"repo": "api"}}, monkeypatch, capsys)["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert go("gemini", {"tool_name": "mcp_github_delete_repository", "tool_input": {"repo": "api"}}, monkeypatch, capsys)["decision"] == "deny"
     assert go("cursor", {"hook_event_name": "beforeMCPExecution", "tool_name": "delete_repository", "tool_input": "{\"repo\": \"api\"}", "mcp_server_name": "github"}, monkeypatch, capsys)["permission"] == "deny"
@@ -63,7 +63,7 @@ def test_file_tools_and_reads():
 
 
 def test_bad_input_and_learning_flag(monkeypatch, capsys):
-    monkeypatch.setenv("VETO_LEARN", "1"); monkeypatch.setattr("veto.server.ask", lambda a: None)
+    monkeypatch.setenv("VETO_LEARN", "1"); monkeypatch.setattr("veto.server.ask", lambda a, **k: None)
     assert go("codex", "not json", monkeypatch, capsys) is None
     assert go("cursor", "[]", monkeypatch, capsys) == {"permission": "allow"}
     go("codex", {"tool_name": "Bash", "tool_input": {"command": OK}}, monkeypatch, capsys)

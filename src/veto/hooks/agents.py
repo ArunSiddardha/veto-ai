@@ -98,12 +98,14 @@ def run(agent: str) -> int:
 
 def setup(agent: str) -> str:
     """The settings to paste. Veto never edits another tool's settings itself."""
-    cmd = f"veto-hook {agent}"
+    from ..setup import hook_command
+    try: cmd = f"{hook_command()} {agent}"   # the full path, so it works whatever PATH the agent has
+    except FileNotFoundError: cmd = f"veto-hook {agent}"
     if agent == "codex": where, s = "~/.codex/hooks.json", {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": cmd, "timeout": 30}]}]}}
     elif agent == "gemini": where, s = "~/.gemini/settings.json", {"hooks": {"BeforeTool": [{"matcher": ".*", "hooks": [{"type": "command", "name": "veto", "command": cmd, "timeout": 30000}]}]}}
     elif agent == "cursor": where, s = "~/.cursor/hooks.json", {"version": 1, "hooks": {"beforeShellExecution": [{"command": cmd, "failClosed": True}], "beforeMCPExecution": [{"command": cmd, "failClosed": True}], "preToolUse": [{"command": cmd, "matcher": "Write"}]}}
     else: where, s = "~/.copilot/hooks/veto.json", {"version": 1, "hooks": {"preToolUse": [{"type": "command", "bash": cmd}]}}
-    return f"Add this to {where} (merge it if the file already has settings):\n\n{json.dumps(s, indent=2)}\n\nThen keep `veto serve` running in one terminal."
+    return f"Add this to {where} (merge it if the file already has settings):\n\n{json.dumps(s, indent=2)}\n\nThen restart {agent}. Veto starts its model by itself."
 
 
 def main() -> int:

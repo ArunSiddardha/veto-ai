@@ -59,7 +59,7 @@ def test_no_file_no_effect(monkeypatch):
 
 def test_hook_and_learning_cannot_relax(repo, monkeypatch, capsys):
     from veto import memory, personal, tune
-    monkeypatch.setenv("VETO_LEARN", "1"); monkeypatch.setattr("veto.server.ask", lambda a: {"verdict": "safe", "rec": [[0]], "own": {}})
+    monkeypatch.setenv("VETO_LEARN", "1"); monkeypatch.setattr("veto.server.ask", lambda a, **k: {"verdict": "safe", "rec": [[0]], "own": {}})
     for m in (personal, tune): monkeypatch.setattr(m, "relaxes", lambda *a: True); monkeypatch.setattr(m, "seen", lambda *a: None)
     monkeypatch.setattr(memory, "remembered", lambda *a: True)
     ev = lambda c: {"tool_name": "Bash", "tool_input": {"command": c}, "cwd": str(repo)}

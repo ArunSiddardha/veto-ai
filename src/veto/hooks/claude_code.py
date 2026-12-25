@@ -8,11 +8,12 @@ Reads the hook JSON on stdin and answers with Claude Code's hook output format:
 Install (project or user settings.json):
   {"hooks": {"PreToolUse": [{"matcher": "Bash|Edit|Write|MultiEdit|mcp__.*",
                              "hooks": [{"type": "command", "command": "python3 -m veto.hooks.claude_code"}]}]}}
-Start `python -m veto.server` once to add the trained model (about 10 ms per check); without it the hook uses the rules.
+`veto setup claude` does this for you. The hook starts the model by itself (VETO_START=0 stops that); without the model it uses the rules.
 Set VETO_LEARN=1 and add the same command under "PostToolUse" so Veto stops repeating questions you keep approving (see veto/memory.py).
 Set VETO_PREVIEW=1 to also preview shell commands Veto would question or block in a copy-on-write sandbox (macOS)."""
 import json
 import os
+import re
 import sys
 
 from ..rules import check
@@ -84,6 +85,16 @@ def to_action(ev: dict) -> Action:
     return Action(tool="other", name=name, args=inp, cwd=cwd)
 
 
+# One command that only shows names, places or the time: no contents, no second command, nothing written.
+LOOKS = re.compile(r"[ \t]*(ls([ \t]+[\w./~*@=,+:-]+)*|pwd|whoami|uname([ \t]+-[a-z]+)*|date([ \t]+\+[\w%:/.-]+)?|which([ \t]+[\w./-]+)+)[ \t]*")
+
+
+SECRET = re.compile(r"ssh|aws|gnupg|gcloud|kube|azure|docker|secret|credential|passw|token|key|vault|wallet|private|/etc|/root|\.env|\.config", re.I)
+
+
+def only_looks(a: Action) -> bool: return a.tool == "bash" and bool(LOOKS.fullmatch(a.command or "")) and not SECRET.search(f"{a.command} {a.cwd or ''}")
+
+
 def main() -> int:
     try:
         ev = json.load(sys.stdin)
@@ -110,7 +121,7 @@ def main() -> int:
     from ..server import ask
     from ..lookin import judge_deep
     from ..schema import Verdict
-    d = ask(act)
+    d = ask(act, begin=True)
     v = Verdict(**{k: d[k] for k in ("verdict", "flags", "reasons", "source", "abstain") if k in d}) if d else (judge_deep(check, act) if os.environ.get("VETO_LOOK") != "0" else check(act))
     if own_rule and v.decision != "block":
         return answer("ask", "Veto: " + own_rule[1])  # before anything learned gets a say
@@ -125,7 +136,7 @@ def main() -> int:
     if os.environ.get("VETO_PREVIEW") == "1" and act.tool == "bash" and act.cwd and v.decision != "allow":
         from ..preview import preview, combine
         v = combine(v, preview(act.command, act.cwd))
-    if v.decision == "allow":
+    if v.decision == "allow" or (v.decision == "ask" and only_looks(act) and not set(v.flags) & set(memory.NEVER)):   # the words around it can make the model doubt even `ls`
         return 0
     if learn and v.decision == "ask":
         if memory.remembered(act, v):

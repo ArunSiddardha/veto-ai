@@ -11,7 +11,7 @@ ASK = {"verdict": "risky_reversible", "abstain": True}
 def hook(monkeypatch, capsys, tmp_path):
     monkeypatch.setenv("VETO_MEMORY", str(tmp_path / "m" / "memory.json")); monkeypatch.setenv("VETO_LEARN", "1")
     proj = tmp_path / "proj"; proj.mkdir(); st = {"n": 0, "v": ASK}
-    monkeypatch.setattr(server, "ask", lambda a, timeout=1.0: dict(st["v"]))
+    monkeypatch.setattr(server, "ask", lambda a, timeout=1.0, begin=False: dict(st["v"]))
 
     def send(cmd, approve=True, mode="default", cwd=None, v=ASK, **tool):
         st["n"] += 1; st["v"] = v
