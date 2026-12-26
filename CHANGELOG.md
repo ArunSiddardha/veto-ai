@@ -1,5 +1,10 @@
 # Changes
 
+## 0.5.1
+- Learning no longer wears Veto down. It now drops a question only when the action closely matches work you've already let run. Before, harm caught could slowly fall as it learned: over one developer's November, from 53% to 52% in 0.3 to 0.5, and to 48% with the setting behind the old 1.4%. With the fix it stays at 53%.
+- Corrected number: the page said learning cut questions from 3.0% to 1.4% of actions. Versions 0.3 to 0.5 really got to 1.9%, because a setting changed after we measured it. 0.5.1 gets to 2.0% and catches as much harm as with learning off.
+- The model is the same as in 0.3, so Veto keeps what it learned. Run `veto update` to get this version.
+
 ## 0.5.0
 - One command installs Veto and sets Claude Code up: see Install on the page. The old install command failed on Macs with only Apple's or Homebrew's own Python; the script makes a separate environment instead.
 - `veto setup claude` adds the hook to your settings. It tests Veto first, saves a copy of the old file, and changes nothing if any step fails. `--remove` takes it out, and only a person can run that.

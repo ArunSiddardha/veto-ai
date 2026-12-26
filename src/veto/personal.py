@@ -23,9 +23,11 @@ import os
 import struct
 import time
 
-from .tune import LO, PROMPTS, decide
+from .tune import PROMPTS, decide
 
 NEED, KEEP, DAYS, SHARE, FLOOR, BETA, NEAR, SOFT = 300, 5000, 30, 0.0175, 0.005, 60.0, 3, 0.1
+LO = 0.47     # how alarming an action must look before the learner scores it. Fixed: it must not follow the ask cut-off, which is what learning was measured with
+ALIKE = 0.7   # a question is dropped only when the action is at least this close to what already ran; without it, learning slowly let harmful actions through too
 DIM, V02 = 256, "c250a0464dc56519"
 HEAD = struct.Struct("<dfBf"); SIZE = HEAD.size + 2 * DIM     # time, P(harm), forced by a rule or block, score (nan before learning), direction
 
@@ -149,4 +151,5 @@ class Personal:
         """What the hook needs: the score, whether it is below your cut-off, and the direction to remember if the action runs."""
         np = self.np; self.learn(); P = np.array([w[0] for w in rec]); Z = self.project(np.stack(feats)); i = int(P.argmax()); hot = P >= LO
         s = float(self.score(Z[hot], P[hot]).max()) if self.cut is not None and hot.any() else None
-        return {"p": float(P[i]), "forced": decide(rec, 1.01) != "allow", "s": s, "space": self.space, "quiet": s is not None and s < self.cut, "z": base64.b64encode(Z[i].astype("<f2").tobytes()).decode()}
+        quiet = s is not None and s < self.cut and float(np.sort(self.A @ Z[i])[-NEAR:].mean()) >= ALIKE
+        return {"p": float(P[i]), "forced": decide(rec, 1.01) != "allow", "s": s, "space": self.space, "quiet": quiet, "z": base64.b64encode(Z[i].astype("<f2").tobytes()).decode()}

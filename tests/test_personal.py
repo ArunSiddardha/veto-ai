@@ -93,3 +93,17 @@ def test_another_memory_model_never_misreads_them(L, tmp_path):
     work(L); old = L.space; np.savez(tmp_path / "b2.npz", mu=np.ones(D), sd=np.ones(D), V=np.eye(D), s=np.ones(D), H=np.eye(D)[:2].astype(np.float16))
     N = personal.Personal(str(tmp_path / "b2.npz")); N.learn(); assert N.space != old and N.cut is None
     act(N, 3, 0.01); assert personal.count() == 1 and os.path.getsize(f"{personal.path()}.{old}") == 400 * personal.SIZE and personal.space() == N.space
+
+
+def test_level_is_the_one_learning_was_measured_with():
+    """0.3 to 0.5 let this follow the ask cut-off (0.47 to 0.80), which made learning weaker than published."""
+    from veto import personal; from veto.model import THRESH
+    assert personal.LO == 0.47 and personal.LO < THRESH["ask_harm"]
+
+
+def test_only_drops_questions_close_to_your_own_work(L):
+    """Actions in a new direction keep their question even after learning; without this, learning slowly let harm through."""
+    work(L); assert L.cut is not None or L.judge([v(3)], rec(0.9)) and L.cut is not None
+    assert not act(L, 3, 0.9, run=False)                                  # your usual work
+    far = np.zeros(D); far[3] = 0.5; far[5] = 1.0                         # only loosely like it
+    own = L.judge([far], rec(0.9)); assert own["s"] is not None and own["quiet"] is False

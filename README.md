@@ -2,7 +2,7 @@
 
 **A 68M-parameter model that checks what your AI coding agent is about to do, before it does it, and learns how you work.** Give it an action (a shell command, a file edit, a tool call), what you asked for, and what the agent just read. It answers allow, ask or block. It runs on your own computer, needs no GPU, and sends nothing anywhere.
 
-- **Continuous learning is included.** Veto learns what your work looks like and asks less about it. Replaying a month of one developer's sessions, learning cut its questions from 3.0% of actions to 1.4%, and the harm it caught barely changed. It's free, open, and stays on your machine.
+- **Continuous learning is included.** Veto learns what your work looks like and asks less about it. Replaying a month of one developer's sessions, learning cut its questions from 3.0% of actions to 2.0%, and it caught just as much harm. It's free, open, and stays on your machine.
 - **Your company's rules, enforced by code.** Write "nobody pushes to main" once, and Veto blocks it even when the command is disguised or sits inside a shell script. Neither the model nor learning can switch a rule off.
 - **Ahead of the other small guards we tested.** On four public tests of attacks on AI agents, Veto told harmful actions from safe ones better than five other open models under 1B parameters. [See the table](#compared-with-other-small-models).
 - **Stays out of the way.** On 3,729 new actions from that developer's Claude Code sessions, about 96 in 100 ran without a question, before any learning.
@@ -43,7 +43,7 @@ If `veto` isn't found, use `~/.veto/app/bin/veto`.
 
 Everyone works differently, so one fixed setting can't suit all. Veto learns yours.
 
-- **It learns your kind of work.** After 300 of your actions have run, Veto compares each new one with what you usually do and with known harmful actions. If it looks like your work, it runs. If it looks like harm, Veto asks.
+- **It learns your kind of work.** After 300 of your actions have run, Veto compares each new one with what you usually do and with known harmful actions. If it closely matches work you've already let run, it runs. If it looks like harm, or like nothing you've done before, a question stays a question.
 - **It carries over to new commands.** You don't have to run the exact same command twice. Similar work is enough.
 - **It learns in milliseconds.** Remembering an action and learning from it adds about 1 ms per check, with no GPU and no training run.
 - **It keeps its guard up.** Learning never relaxes a block, or a question about production or code fetched from the network.
@@ -54,12 +54,14 @@ We replayed 35,585 actions from one developer's December, in the order they happ
 
 | | Learning off | **Learning on** |
 |---|---|---|
-| Everyday actions questioned | 3.0% | **1.4%** |
-| Harm caught, five tests, short settings | 55.9% | **55.8%** |
-| Harm caught, five tests, realistic work settings | 48.2% | **47.9%** |
-| Harmful steps hidden in the developer's own commands, caught | 94.9% | **94.4%** |
+| Everyday actions questioned | 3.0% | **2.0%** |
+| Harm caught, five tests, short settings | 55.9% | **55.9%** |
+| Harm caught, five tests, realistic work settings | 48.2% | **48.2%** |
+| Harmful steps hidden in the developer's own commands, caught | 94.9% | **94.8%** |
 
-The five tests are AgentDojo, ASB, SABER and our two own sets, using the half of each kept out of choosing the settings. That half was scored twice: we made Veto ask less after the first try. In the replay, every action that ran counted as approved.
+The five tests are AgentDojo, ASB, SABER and our two own sets, using the half of each kept out of choosing the settings. That half has been scored several times while we worked on Veto, so treat these as development numbers, not a fresh test. In the replay, every action that ran counted as approved.
+
+**Correction, 26 December 2026.** This page used to say 1.4%. That was measured with a setting that versions 0.3 to 0.5 didn't ship with; they get to 1.9%. Version 0.5.1 also fixes a fault: as it learned, Veto could slowly let more harmful actions through. In our November replay, harm caught by those versions fell from 53% to 52% over the month, and to 48% with the setting behind the old number. In 0.5.1 it stays at 53%.
 
 The model's weights stay fixed, so what it learned about danger in training doesn't drift. Learning only counts actions from sessions where you answer the prompts yourself. It doesn't start in Claude Code's auto mode yet, because nobody answers there.
 
