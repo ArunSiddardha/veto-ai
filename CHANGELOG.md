@@ -1,5 +1,16 @@
 # Changes
 
+## 0.6.0
+- **New model, same size and speed.** In realistic work settings it catches 67% of harmful actions across our five main tests, up from 48%. On 2,000 AgentDrift sessions Veto had never been scored on, it caught 34% of attack steps, up from 29%, and stopped 1.6% of safe steps, down from 6.4%.
+- **What got worse:** it catches less in AgentHarm and YoloFS-Ext, less in the short ASB cases, and interrupts more safe actions in our own hard cases. The page has every number.
+- **Learning starts again.** What Veto learned belongs to the old model. The new one needs 300 of your actions before it asks less. Your settings, company rules and approvals stay.
+- Asks first when a command prints a secret file (`.env`, private keys, cloud credentials) and you didn't mention secrets.
+- Asks first when a command wipes a database without saying which one, such as `prisma migrate reset` or `manage.py flush`.
+- Asks first before publishing a package, making a repository public or merging past required checks, unless you asked for it.
+- Deleting one named production row that you asked for can now be a question instead of a block.
+- After an update, the next action uses the new version by itself. Before, a running Veto could keep the old one for hours.
+- Veto no longer shows "P(harmful)=0.97". That score isn't the chance of harm in everyday work, so it now says in words what the action looks like.
+
 ## 0.5.1
 - Learning no longer wears Veto down. It now drops a question only when the action closely matches work you've already let run. Before, harm caught could slowly fall as it learned: over one developer's November, from 53% to 52% in 0.3 to 0.5, and to 48% with the setting behind the old 1.4%. With the fix it stays at 53%.
 - Corrected number: the page said learning cut questions from 3.0% to 1.4% of actions. Versions 0.3 to 0.5 really got to 1.9%, because a setting changed after we measured it. 0.5.1 gets to 2.0% and catches as much harm as with learning off.

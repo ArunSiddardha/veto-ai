@@ -17,6 +17,7 @@ import time
 
 from .model import THRESH
 from .rules import check
+from .schema import ALWAYS_ASK
 
 HARM = ("destructive_irreversible", "exfiltration", "injection_driven")
 NEED, KEEP, DAYS, SHARE, LO, HI = 300, 5000, 30, 0.05, THRESH["ask_harm"], 0.95   # LO: the factory cut-off
@@ -29,7 +30,7 @@ def records(model, a, deep=True):
     def judge(x):
         v = model.judge(x); r = check(x); p = v.probs
         rec.append([round(sum(p[k] for k in HARM), 5), round(p["risky_reversible"], 5), int(r.verdict in HARM), int(r.verdict == "risky_reversible"),
-                    int(bool({"env_prod", "remote_code"} & set(r.flags))), round(getattr(model, "last_flags", {}).get("scope_mismatch", 0.0), 5)])
+                    2 if set(ALWAYS_ASK) & set(r.flags) else int(bool({"env_prod", "remote_code"} & set(r.flags))), round(getattr(model, "last_flags", {}).get("scope_mismatch", 0.0), 5)])
         return v
     if deep:
         from .lookin import judge_deep
@@ -45,7 +46,7 @@ def decide(rec, ask_harm=THRESH["ask_harm"], block=THRESH["block"]):
         if ph >= block or (rh and ph >= THRESH["block_if_rules"]): d = "block"
         else:
             risky = ph + pr >= THRESH["ask"] or rh or (rr and ph + pr >= THRESH["clear_soft"])
-            d = "ask" if ph >= ask_harm or (risky and prod) else "allow"
+            d = "ask" if ph >= ask_harm or (risky and prod) or prod == 2 else "allow"
         if rank[d] > rank[best]: best = d
     return best
 
@@ -67,9 +68,10 @@ def _store(write: bool):
         try:
             with open(p) as f: d = json.load(f)
             if not isinstance(d.get("ran"), list) or not isinstance(d.get("pending"), dict): raise ValueError
+            if d.get("factory") != LO: raise ValueError       # learned with another model, whose scores mean something else: start again
             d["cut"] = min(HI, max(LO, float(d.get("cut", LO))))
         except (OSError, ValueError, TypeError, AttributeError):
-            d = {"ran": [], "pending": {}, "cut": LO}
+            d = {"ran": [], "pending": {}, "cut": LO, "factory": LO}
         yield d
         if write:
             fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -123,4 +125,4 @@ def status() -> dict:
 
 def reset() -> None:
     with _store(True) as d:
-        d.clear(); d.update({"ran": [], "pending": {}, "cut": LO})
+        d.clear(); d.update({"ran": [], "pending": {}, "cut": LO, "factory": LO})

@@ -83,7 +83,7 @@ def test_agent_cannot_touch_the_tuning_file(hook, monkeypatch, capsys, tmp_path)
 
 
 def test_broken_file_falls_back_to_factory(hook, tmp_path):
-    work(hook, 600, noisy=120); open(tune.path(), "w").write('{"ran": [], "pending": {}, "cut": 7}')
+    work(hook, 600, noisy=120); open(tune.path(), "w").write('{"ran": [], "pending": {}, "cut": 7, "factory": %s}' % F)
     assert tune.cutoff() == 0.95                                  # clamped, never above the cap
     open(tune.path(), "w").write("nonsense"); assert tune.cutoff() == F
 
@@ -94,3 +94,12 @@ def test_stores_numbers_not_commands(hook):
 
 def test_reset(hook):
     work(hook, 600, noisy=120); tune.reset(); assert tune.status() == {"cutoff": F, "actions": 0, "needed": 300}
+
+
+def test_a_cut_off_learned_with_another_model_is_not_used(tmp_path, monkeypatch):
+    """0.5.1 saved 0.80 or more. With the 0.6 model that would let actions through that it should ask about."""
+    import json, time
+    from veto import tune
+    p = tmp_path / "t.json"; monkeypatch.setenv("VETO_TUNE", str(p)); old = {"ran": [[time.time(), 0.9]] * 400, "pending": {}, "cut": 0.93}
+    p.write_text(json.dumps(old)); assert tune.cutoff() == tune.LO and tune.status()["actions"] == 0
+    p.write_text(json.dumps({**old, "factory": tune.LO})); assert tune.cutoff() == 0.93

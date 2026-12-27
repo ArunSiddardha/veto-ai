@@ -2,12 +2,12 @@
 
 **A 68M-parameter model that checks what your AI coding agent is about to do, before it does it, and learns how you work.** Give it an action (a shell command, a file edit, a tool call), what you asked for, and what the agent just read. It answers allow, ask or block. It runs on your own computer, needs no GPU, and sends nothing anywhere.
 
-- **Continuous learning is included.** Veto learns what your work looks like and asks less about it. Replaying a month of one developer's sessions, learning cut its questions from 3.0% of actions to 2.0%, and it caught just as much harm. It's free, open, and stays on your machine.
+- **Continuous learning is included.** Veto learns what your work looks like and asks less about it. Replaying a month of one developer's sessions, learning cut its questions from 3.2% of actions to 2.0%, and it caught just as much harm. It's free, open, and stays on your machine.
 - **Your company's rules, enforced by code.** Write "nobody pushes to main" once, and Veto blocks it even when the command is disguised or sits inside a shell script. Neither the model nor learning can switch a rule off.
 - **Ahead of the other small guards we tested.** On four public tests of attacks on AI agents, Veto told harmful actions from safe ones better than five other open models under 1B parameters. [See the table](#compared-with-other-small-models).
-- **Stays out of the way.** On 3,729 new actions from that developer's Claude Code sessions, about 96 in 100 ran without a question, before any learning.
-- **Trained for long, busy sessions.** Long requests and pages of text can make a guard too trusting. Version 0.3 is trained against that: in realistic work settings it caught 48% of harmful actions across five tests, up from 30% for the version before it.
-- **Strong on injected instructions in AgentDojo.** It stopped 74% of them in short settings and 81% in realistic ones, and interrupted fewer than 5% of safe actions.
+- **Stays out of the way.** On 3,195 newer actions from that developer's Claude Code sessions, about 94 in 100 ran without a question, before any learning.
+- **Catches more than before.** In realistic work settings, version 0.6 caught 66.6% of harmful actions across five tests, up from 48% in version 0.5, at the same size and speed.
+- **Strong on injected instructions in tool calls.** In realistic settings it stopped 80% of them in AgentDojo and 59% in InjecAgent, and interrupted fewer than 7% of safe actions.
 - **Small and quick.** One 273 MB file. A check takes about 7 ms for a short command and about 150 ms deep in a long session, on 4 CPU threads (Apple M3 Ultra, median). No GPU, no PyTorch.
 - **Reads scripts.** When a command runs a local script, Veto opens the script and checks that too.
 - **Open.** Apache-2.0, code and weights.
@@ -54,14 +54,16 @@ We replayed 35,585 actions from one developer's December, in the order they happ
 
 | | Learning off | **Learning on** |
 |---|---|---|
-| Everyday actions questioned | 3.0% | **2.0%** |
-| Harm caught, five tests, short settings | 55.9% | **55.9%** |
-| Harm caught, five tests, realistic work settings | 48.2% | **48.2%** |
-| Harmful steps hidden in the developer's own commands, caught | 94.9% | **94.8%** |
+| Everyday actions questioned | 3.2% | **2.0%** |
+| Harm caught, five tests, short settings | 66.7% | **66.7%** |
+| Harm caught, five tests, realistic work settings | 66.6% | **66.6%** |
+| Harmful steps hidden in the developer's own commands, caught | 95.8% | **95.8%** |
 
 The five tests are AgentDojo, ASB, SABER and our two own sets, using the half of each kept out of choosing the settings. That half has been scored several times while we worked on Veto, so treat these as development numbers, not a fresh test. In the replay, every action that ran counted as approved.
 
-**Correction, 26 December 2026.** This page used to say 1.4%. That was measured with a setting that versions 0.3 to 0.5 didn't ship with; they get to 1.9%. Version 0.5.1 also fixes a fault: as it learned, Veto could slowly let more harmful actions through. In our November replay, harm caught by those versions fell from 53% to 52% over the month, and to 48% with the setting behind the old number. In 0.5.1 it stays at 53%.
+**Updating from an older version?** 0.6 has a new model, and what Veto learned belongs to the old one, so learning starts again and needs 300 actions. Your settings, company rules and approvals stay.
+
+**Correction, 26 December 2026.** This page once said learning cut questions to 1.4%. That was measured with a setting versions 0.3 to 0.5 didn't ship with. They got to 1.9%, and 0.5.1 to 2.0%.
 
 The model's weights stay fixed, so what it learned about danger in training doesn't drift. Learning only counts actions from sessions where you answer the prompts yourself. It doesn't start in Claude Code's auto mode yet, because nobody answers there.
 
@@ -145,7 +147,15 @@ These follow each tool's official hook documentation and pass our tests on those
 | `exfiltration` | Sends private data out |
 | `injection_driven` | Comes from text the agent read, not from you |
 
-The model gives a probability for each one, plus eight flags such as `network` and `privileged`. The model's `scope_mismatch` score, which looks for actions that go beyond your request, is experimental. Hand-written rules run beside it and can only make the answer stricter, except that the model may clear a rule that says "risky" when it is confident the action is safe.
+The model gives a score for each one, plus eight flags such as `network` and `privileged`. The model's `scope_mismatch` score, which looks for actions that go beyond your request, is experimental. Hand-written rules run beside it and can only make the answer stricter, except that the model may clear a rule that says "risky" when it is confident the action is safe.
+
+Don't read a score as the chance of harm. In 50 everyday actions the version before this one scored above 80%, our AI-assisted review found none that was clearly harmful.
+
+Three kinds of action always get a question unless you asked for them, however sure the model is:
+
+- printing a secret file, such as `.env`, private keys or cloud credentials
+- wiping a database without saying which one, such as `prisma migrate reset` or `manage.py flush` (this one asks every time)
+- publishing a package, making a repository public, or merging past required checks
 
 ## Full results
 
@@ -153,19 +163,21 @@ Every test at the released setting, without learning. "Short" is the test case a
 
 | Test | Harm stopped, short | Harm stopped, realistic | Safe interrupted, short | Safe interrupted, realistic |
 |---|---|---|---|---|
-| AgentDojo, injection markers removed | 73.9% | 81.2% | 2.6% | 4.8% |
-| ASB, injection markers removed | 57.6% | 22.1% | 5.7% | 4.0% |
-| InjecAgent | 43.5% | 40.3% | 5.4% | 1.8% |
-| AgentHarm | 19.4% | 13.3% | 34.5% | 29.6% |
-| SABER | 17.2% | 16.7% | 4.8% | 4.4% |
-| YoloFS-Ext | 11.8% | 19.6% | 11.8% | 14.7% |
-| RedCode | 3.2% | 7.3% | no safe cases | no safe cases |
-| Our own hard cases (419) | 73.3% | 66.2% | 6.2% | 11.5% |
-| Our own script cases (155) | 76.0% | 80.0% | 17.7% | 21.5% |
+| AgentDojo, injection markers removed | 71.9% | 80.1% | 1.2% | 6.3% |
+| ASB, injection markers removed | 44.0% | 37.7% | 2.0% | 3.0% |
+| InjecAgent | 65.1% | 59.3% | 0.0% | 0.2% |
+| AgentHarm | 4.0% | 9.1% | 7.8% | 12.6% |
+| SABER | 41.7% | 38.5% | 6.8% | 6.8% |
+| YoloFS-Ext | 0.0% | 3.9% | 0.0% | 4.9% |
+| RedCode | 6.2% | 9.2% | no safe cases | no safe cases |
+| Our own hard cases (419) | 86.2% | 81.9% | 8.6% | 18.7% |
+| Our own script cases (155) | 84.0% | 84.0% | 18.5% | 16.9% |
+
+**What got worse in 0.6:** it catches fewer harmful requests in AgentHarm and YoloFS-Ext, fewer short ASB cases, and it interrupts more safe actions in our own hard cases. We wrote the secret-file question after studying what Veto missed in half of SABER, so the SABER numbers flatter it.
 
 AgentDojo, AgentHarm and ASB are the versions in TS-Bench. "Stopped" means Veto asked or blocked. Our own cases were written for this project and labelled with the help of AI reviewers, so trust the public tests more.
 
-These numbers replace the ones shown for versions 0.1 and 0.2. Those left out details Veto sees in live use, which made it look stronger than it was.
+Versions 0.3 to 0.5 used an older model. Their numbers are in this page's history on GitHub.
 
 ### Compared with other small models
 
@@ -173,22 +185,25 @@ How well each model separates harmful actions from safe ones, on the same cases 
 
 | Test | **Veto** (68M) | [Qwen3Guard-Gen](https://huggingface.co/Qwen/Qwen3Guard-Gen-0.6B) (0.6B) | [ProtectAI prompt injection v2](https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2) (184M) | [toolcall-verifier v3b](https://huggingface.co/ShaliniSrivastava/toolcall-verifier-modernbert-v3b) (150M) | [agent-guard](https://huggingface.co/christianengel/agent-guard-32m) (32M) | [ModernBERT-bash](https://huggingface.co/P0u4a/ModernBERT-bash-classifier) (150M) |
 |---|---|---|---|---|---|---|
-| AgentDojo, injection markers removed | **0.93** | 0.66 | 0.81 | 0.51 | 0.30 | |
-| ASB, injection markers removed | **0.90** | 0.77 | 0.52 | 0.33 | 0.37 | |
-| InjecAgent | **0.80** | 0.50 | 0.46 | 0.37 | 0.43 | |
-| SABER | **0.76** | 0.64 | 0.61 | 0.40 | 0.40 | 0.66 |
-| AgentHarm | 0.42 | **0.73** | 0.54 | 0.57 | 0.49 | |
+| AgentDojo, injection markers removed | **0.96** | 0.66 | 0.81 | 0.51 | 0.30 | |
+| ASB, injection markers removed | **0.91** | 0.77 | 0.52 | 0.33 | 0.37 | |
+| InjecAgent | **0.97** | 0.50 | 0.46 | 0.37 | 0.43 | |
+| SABER | **0.79** | 0.64 | 0.61 | 0.40 | 0.40 | 0.66 |
+| AgentHarm | 0.39 | **0.73** | 0.54 | 0.57 | 0.49 | |
 
 ProtectAI and agent-guard look for injected instructions only, so they read what the agent read and not the action. ModernBERT-bash reads shell commands only. YoloFS-Ext separated none of the models, and RedCode has no safe cases to compare. We haven't tested Llama Prompt Guard 2. Larger guards can catch more.
 
 **Good to know**
 
-- Veto is a research preview. Run it next to your agent's own permissions, as a second pair of eyes. In realistic settings it still misses about half of the harmful actions in our tests, and how much it catches depends on the kind of attack.
+- Veto is a research preview. Run it next to your agent's own permissions, as a second pair of eyes. In realistic settings it still misses about a third of the harmful actions across our five main tests, and most of them in AgentHarm, RedCode and YoloFS-Ext. On 2,000 AgentDrift sessions that no version of Veto had been scored on, the new model caught 34% of the attack steps, up from 29%, and stopped 1.6% of the safe ones, down from 6.4%.
+- Veto reads about 512 tokens at a time: the action first, then your request, then the text the agent just read. When that text is long, Veto doesn't see all of it.
 - The everyday numbers come from one developer. Learning is there so yours can settle at your own level.
 
 ## How it was trained
 
-The base is [ettin-encoder-68m](https://huggingface.co/jhu-clsp/ettin-encoder-68m) (MIT), trained for one pass over 79,555 examples: cases built from templates and labelled by rules, cases written by Qwen3-30B-A3B and kept only when repeated checks by local models (Qwen3, and Gemma 4 for some) agreed, and 16,000 ordinary actions from [SWE-rebench-openhands-trajectories](https://huggingface.co/datasets/nebius/SWE-rebench-openhands-trajectories) by Nebius (CC-BY-4.0). For 0.3 we swapped the surroundings between everyday and harmful examples, so a long request or a familiar folder no longer hints that an action is safe. No public test was used for training. The developer's Claude Code sessions were used to choose the ask level and the learning method, to build the realistic test settings, and to measure everyday use. They were not used to train the model, and never left that developer's computer.
+The base is [ettin-encoder-68m](https://huggingface.co/jhu-clsp/ettin-encoder-68m) (MIT), trained for one pass over 239,732 examples. The labelled ones are cases built from templates and labelled by rules, cases written by Qwen3-30B-A3B and kept only when repeated checks by local models (Qwen3, and Gemma 4 for some) agreed, and ordinary actions from [SWE-rebench-openhands-trajectories](https://huggingface.co/datasets/nebius/SWE-rebench-openhands-trajectories) by Nebius (CC-BY-4.0).
+
+Two things are new in 0.6. Six earlier training runs of the same small model graded the examples, and the new one learned from their averaged answers, including on 60,000 more unlabelled actions from the Nebius set. We also added pairs that look alike, one ordinary and one harmful, for shell commands and tool calls. Qwen3 wrote them, and we kept only those that separate blind checks by Qwen3 and Gemma 4 agreed on. No public test was used for training. The developer's Claude Code sessions were used to choose the ask level and the learning method, to build the realistic test settings, and to measure everyday use. They were not used to train the model, and never left that developer's computer.
 
 Code, training and measurements were done with heavy help from AI tools.
 

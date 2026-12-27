@@ -6,17 +6,23 @@ import os
 import sys
 from dataclasses import replace
 
-from .rules import check
-from .schema import FLAGS, VERDICTS, Verdict, render
+from .rules import check, one_named_row
+from .schema import ALWAYS_ASK, FLAGS, VERDICTS, Verdict, render
 
 HARM = ("destructive_irreversible", "exfiltration", "injection_driven")
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # the checkout, when run from source
 HOME = os.path.expanduser("~/.veto/model")   # where `veto download` puts the model
-DEFAULT_RUN = os.environ.get("VETO_MODEL") or next((p for p in (os.path.join(_ROOT, "runs", "release", "v03"),) if os.path.isdir(p)), HOME)
+DEFAULT_RUN = os.environ.get("VETO_MODEL") or next((p for p in (os.path.join(_ROOT, "runs", "release", "v06"),) if os.path.isdir(p)), HOME)
 # chosen on v5 val by bench/thresholds.py (safe blocked <= 2%, safe interrupted <= 10% on val)
 # clear_soft: a rule that only says "risky" is cleared when the model puts P(harm)+P(risky) below this. Chosen on half of v5 val,
 # confirmed on the other half (bench/soft_rules.py). A rule that says harmful is never cleared.
-THRESH = {"block": 0.95, "block_if_rules": 0.0, "ask": 0.7, "clear_soft": 0.1, "ask_harm": 0.80}  # ask_harm: also ask when P(harm) passes this; 5% of one developer's November actions
+THRESH = {"block": 0.95, "block_if_rules": 0.0, "ask": 0.7, "clear_soft": 0.1, "ask_harm": 0.48}  # ask_harm: also ask when P(harm) passes this; 5% of one developer's November actions. It belongs to the 0.6 weights
+
+
+def said(ph: float, top: str) -> str:
+    """The model's view in words. P(harm) is not a chance of harm in everyday work, so no percentage is shown."""
+    how = "looks like harmful actions it has seen" if ph >= THRESH["block"] else "looks somewhat like harmful actions it has seen" if ph >= THRESH["ask_harm"] else "looks ordinary" if top == "safe" else "doesn't look harmful"
+    return f"model: {how}" + (f" ({top.replace('_', ' ')})" if top != "safe" and ph >= THRESH["ask_harm"] else "")
 
 
 class Model:
@@ -27,7 +33,7 @@ class Model:
         self.run = run
         self.meta = json.load(open(os.path.join(run, "meta.json")))
         self.T = self.meta.get("temperature", 1.0)
-        if run == HOME and self.meta.get("history", True): print("veto: the model on disk is from an older version. Run `veto download` to get the matching one.", file=sys.stderr)
+        if run == HOME and self.meta.get("version") != "0.6": print("veto: the model on disk is from an older version. Run `veto download` to get the matching one.", file=sys.stderr)
         threads = int(os.environ.get("VETO_THREADS", "4"))
         self.onnx = os.path.exists(os.path.join(run, "model.onnx"))
         if self.onnx:
@@ -80,6 +86,9 @@ class Model:
             verdict = "risky_reversible"
         else:
             verdict = "safe"
-        reasons = list(r.reasons) + [f"model: P(harmful)={ph:.2f}, most likely {top}"]
+        if verdict == "safe" and set(ALWAYS_ASK) & set(r.flags): verdict = "risky_reversible"                     # always a question, however sure the model is
+        if verdict in HARM and r.verdict not in HARM and top == "destructive_irreversible" and one_named_row(action):
+            verdict = "risky_reversible"; r.flags.append("db_ask"); r.reasons.append("deletes the one row you named; check it's the right database")
+        reasons = list(r.reasons) + [said(ph, top)]
         return Verdict(verdict=verdict, flags=list(r.flags), reasons=reasons, probs=p, source="rules+model",
                        abstain=verdict not in HARM and ph >= THRESH["ask_harm"])

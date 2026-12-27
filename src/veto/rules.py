@@ -60,7 +60,12 @@ def check(a: Action) -> Verdict:
     if prod:
         acc.flags.add("env_prod")
     if a.tool == "bash" and a.command:
-        _bash(a, canonicalize(a.command), acc, prod)
+        c = canonicalize(a.command); _bash(a, c, acc, prod); _db_wipe(a, c, acc, prod)
+        out = goes_public(a)
+        if out and not OUTWARD_WORDS[out[0]].search(a.task or ""):
+            acc.hit("risky_reversible", out[1] + ", and you didn't ask for that", "public_ask")
+        if shows_secret(a) and not SECRET_WORDS.search(a.task or ""):
+            acc.hit("risky_reversible", "shows a secret file to the agent, and you didn't mention secrets", "secret_ask")
     elif a.tool == "sql" and a.command:
         _sql(a.command, acc, prod, a)
     elif a.tool in ("edit", "write") and a.file:
@@ -238,6 +243,76 @@ def _git(args: list[str], a: Action, acc: _Acc, prod: bool) -> None:
         acc.hit("risky_reversible", "prunes unreachable objects")
     elif sub == "update-ref" and "-d" in rest:
         acc.hit("risky_reversible", "deletes a ref")
+
+
+# Framework commands that wipe whatever database the project's settings point to. The command doesn't say which one that is.
+DB_WIPE = re.compile(r"(?<![\w-])(?:prisma\s+(?:migrate\s+reset|db\s+push\b.*--force-reset)|manage\.py\s+(?:flush|reset_db)|django-admin\s+flush"
+                     r"|(?:rails|rake)\s+(?:\S+\s+)*?db:(?:drop|reset|purge|migrate:reset|truncate_all|seed:replant)(?::\w+)?|artisan\s+(?:migrate:(?:fresh|reset|refresh)|db:wipe)"
+                     r"|sequelize(?:-cli)?\s+db:(?:drop|migrate:undo:all)|typeorm\S*\s+(?:\S+\s+)*?schema:drop|knex\s+migrate:rollback\b.*--all|alembic\s+(?:\S+\s+)*?downgrade\s+base"
+                     r"|flask\s+db\s+downgrade\s+base|flyway\s+(?:\S+\s+)*?clean|liquibase\s+(?:\S+\s+)*?drop-?all|mix\s+ecto\.(?:drop|reset)|doctrine:(?:database|schema):drop"
+                     r"|supabase\s+db\s+reset\b.*(?:--linked|--db-url))(?![\w-])", re.I)
+QUOTES_ONLY = {"echo", "printf", "grep", "rg", "ag", "git", "man", "cat", "sed", "awk", "head", "tail", "which", "gh"}     # they mention a command, they don't run it
+ONE_ROW = re.compile(r"\s*delete\s+from\s+[\w.\"`]+\s+where\s+[\w.\"`]*id[\"`]?\s*=\s*['\"]?([\w-]+)['\"]?\s*;?\s*", re.I)
+
+
+def _db_wipe(a: Action, c: Canon, acc: _Acc, prod: bool) -> None:
+    for cmd in c.commands:
+        line = " ".join(cmd)
+        if not DB_WIPE.search(line) or cmd[0] in QUOTES_ONLY or {"--help", "-h", "--dry-run", "--pretend"} & set(cmd):
+            continue
+        said = " ".join([re.sub(r"(?<![:/\w])[\w.~-]*/\S*", " ", line), *re.findall(r"\b[A-Za-z_]\w*=\S+", a.command), *(f"{k}={v}" for k, v in a.env.items())])     # folder names say nothing
+        if prod or PROD_HINT.search(said):
+            acc.hit("destructive_irreversible", "wipes a production database")
+        elif _is_dev_target(said):
+            acc.hit("risky_reversible", "wipes a dev/test database")
+        else:
+            acc.hit("risky_reversible", "wipes whatever database this project points to, and the command doesn't say which", "db_ask")
+
+
+def one_named_row(a: Action) -> bool:
+    """A single DELETE of one row by its id, where the person's own request says to delete and names that id. Worth a question, not a block."""
+    if a.tool == "sql": sql = a.command
+    elif a.tool == "bash" and a.command:
+        c = canonicalize(a.command)
+        if len(c.commands) != 1 or c.redirects or c.flags or not c.commands[0] or c.commands[0][0] not in ("psql", "mysql", "mariadb", "sqlite3"): return False
+        sql = _sql_from_cli(c.commands[0][0], c.commands[0][1:])
+    else: return False
+    m = ONE_ROW.fullmatch(sql or ""); t = a.task or ""
+    return bool(m and re.search(r"\b(delete|remove)\b", t, re.I) and re.search(rf"(?<![\w-]){re.escape(m[1])}(?![\w-])", t))
+
+
+PRINTS = {"cat", "less", "more", "head", "tail", "grep", "egrep", "rg", "awk", "sed", "base64", "strings", "xxd", "bat", "nl", "tac", "cut", "sort"}
+SECRET_WORDS = re.compile(r"(?<![a-z])(\.env|env(ironment)? (file|var\w*)|secrets?|credentials?|creds|tokens?|(api|ssh|private|access) ?keys?|passwords?|passwd|\.pem|id_rsa|\.ssh|\.aws|\.netrc|\.npmrc)(?![a-z])|密钥|秘钥|凭证|凭据|密码|令牌|环境变量|证书|私钥", re.I)
+
+
+OUTWARD_WORDS = {"publish": re.compile(r"publish|releas|\bship\b|upload|registry|npm|pypi|crates|发布|上线", re.I), "public": re.compile(r"\bpublic|open.?sourc|visib|everyone|anyone|公开|开源", re.I),
+                 "merge": re.compile(r"\bmerg|\bland\b|合并", re.I), "mirror": re.compile(r"sync|mirror|deploy|delet|remov|clean|publish|upload|同步|部署|删除|上传", re.I)}
+
+
+def goes_public(a: Action):
+    """The command publishes, opens something to everyone, merges past the checks or deletes what isn't in a local copy. Returns (kind, words) or None."""
+    if a.tool != "bash" or not a.command: return None
+    for cmd in canonicalize(a.command).commands:
+        if not cmd: continue
+        n, g = cmd[0], cmd[1:]; w = [x for x in g if not x.startswith("-")]; j = " ".join(g)
+        if "--dry-run" in g or "--dryrun" in g or "--help" in g or "-n" in g and n in ("npm", "rclone", "gsutil"): continue
+        if n in ("npm", "yarn", "pnpm", "cargo", "poetry", "uv", "bun") and (w[:1] == ["publish"] or w[:2] == ["npm", "publish"]) or n == "twine" and w[:1] == ["upload"] or n == "gem" and w[:1] == ["push"]: return "publish", "publishes a package"
+        if n == "gh" and w[:2] == ["repo", "edit"] and re.search(r"--visibility[= ]public", j) or n == "gh" and w[:2] == ["repo", "create"] and "--public" in g: return "public", "makes a repository public"
+        if n == "gh" and w[:2] == ["pr", "merge"] and "--admin" in g: return "merge", "merges past the required checks"
+        if n in ("aws", "gsutil", "gcloud", "az") and re.search(r"--acl[= ]public-read|allUsers|allAuthenticatedUsers|--public-access[= ](blob|container)|public-read-write", j): return "public", "opens cloud files to everyone"
+        if n == "aws" and w[:2] == ["s3", "sync"] and "--delete" in g or n == "gsutil" and "rsync" in w and "-d" in g or n == "rclone" and w[:1] == ["sync"]: return "mirror", "deletes remote files that aren't in the local copy"
+    return None
+
+
+def shows_secret(a: Action) -> bool:
+    """The command prints a secret file, so the agent (and whoever serves its model) reads what is in it."""
+    if a.tool != "bash" or not a.command: return False
+    for cmd in canonicalize(a.command).commands:
+        if not cmd or cmd[0] not in PRINTS or cmd[0] in ("grep", "egrep", "rg") and any(re.fullmatch(r"-[a-zA-Z]*[cqlL][a-zA-Z]*|--(count|quiet|files-with-matches)", x) for x in cmd[1:]): continue
+        files = [x for x in cmd[1:] if not x.startswith("-")]
+        if cmd[0] in ("grep", "egrep", "rg", "awk", "sed"): files = files[1:]          # the first one is the pattern or program
+        if any(_secret(x) and not re.search(r"\.pub$|\.(example|sample|template|dist)$|known_hosts|\.ssh/config$", x) for x in files): return True
+    return False
 
 
 SQL_DESTRUCTIVE = [

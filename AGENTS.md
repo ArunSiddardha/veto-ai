@@ -47,7 +47,7 @@ To see it judge, without running anything:
 ## 4. Tell the user
 
 - They must restart Claude Code before Veto is on. You can't do that for them.
-- Veto will sometimes ask or block. It also misses things: in realistic work it caught about half of the harmful actions in our tests. They should keep backups, access limits and code review.
+- Veto will sometimes ask or block. It also misses things: in realistic work it missed about a third of the harmful actions across our five main tests. They should keep backups, access limits and code review.
 - To remove it, they run `~/.veto/app/bin/veto setup claude --remove` in their own terminal.
 
 ## Rules for you

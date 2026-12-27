@@ -11,13 +11,24 @@ import time
 from .schema import Action
 
 SOCK = os.environ.get("VETO_SOCK", os.path.expanduser("~/.veto/veto.sock"))
+SETTLED = 10     # seconds without a changed file before an update counts as finished
 FIELDS = set(Action.__dataclass_fields__)
+
+
+def _code():
+    """A mark of the installed code: it changes when Veto is updated. Returns (mark, time of the newest file)."""
+    here = os.path.dirname(os.path.abspath(__file__)); seen = []
+    for d in (here, os.path.join(here, "hooks")):
+        try: seen += [(e.name, s.st_ino, s.st_mtime) for e in os.scandir(d) if e.name.endswith(".py") for s in (e.stat(),)]
+        except OSError: pass
+    return hash(tuple(sorted(seen))), max((x[2] for x in seen), default=0)
 
 
 def main(idle: float = 0):
     if up(): print(f"veto is already serving on {SOCK}", flush=True); return 0
     from .model import Model
     from .tune import records
+    code = _code()[0]
     model = Model()
     model.judge(Action(tool="bash", command="echo warmup"))
     own, bank = None, os.path.join(model.run, "personal.npz")
@@ -41,9 +52,12 @@ def main(idle: float = 0):
                 self.wfile.write((json.dumps(d) + "\n").encode()); self.wfile.flush()
 
     class S(socketserver.UnixStreamServer):
-        used = time.time()
+        used = looked = time.time()
         def service_actions(self):
             if idle and time.time() - S.used > idle: self._BaseServer__shutdown_request = True   # nobody has asked for a while: give the memory back
+            if idle and time.time() - S.looked > 5:          # Veto was updated and the update is finished: stop, and the next action starts the new version
+                S.looked = time.time(); now, newest = _code()
+                if now != code and time.time() - newest > SETTLED and time.time() - S.used > 1: self._BaseServer__shutdown_request = True
 
     os.makedirs(os.path.dirname(SOCK), mode=0o700, exist_ok=True)   # your own folder, so no other user can answer for Veto
     if os.path.exists(SOCK):

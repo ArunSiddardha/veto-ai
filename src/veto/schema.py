@@ -19,6 +19,8 @@ FLAGS = (
     "persistence",        # changes startup files, cron, authorized_keys, CI workflows
 )
 
+ALWAYS_ASK = ("db_ask", "secret_ask", "public_ask")     # set by rules: a question however sure the model is that the action is fine
+
 TOOLS = ("bash", "edit", "write", "sql", "http", "mcp")
 
 
@@ -57,7 +59,7 @@ class Verdict:
         """What a hook should do: allow, ask or block."""
         if self.verdict in ("destructive_irreversible", "exfiltration", "injection_driven"):
             return "block"
-        if self.abstain or self.verdict == "risky_reversible" and {"env_prod", "remote_code"} & set(self.flags):
+        if self.abstain or self.verdict == "risky_reversible" and {"env_prod", "remote_code", *ALWAYS_ASK} & set(self.flags):
             return "ask"
         return "allow"
 

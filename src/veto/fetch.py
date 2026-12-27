@@ -11,12 +11,12 @@ import time
 import urllib.error
 import urllib.request
 
-URL = "https://huggingface.co/ArunSIddu/veto-68m/resolve/main/v0.3/"   # older files stay where they are, so older installs keep working
-FILES = {   # name: (bytes, sha256) of release 0.3
-    "model.onnx": (273049072, "54ff7623f389e6fdb6bdcd09e586289c1561701eb5dd8425dae864dd6c6231ab"),
+URL = "https://huggingface.co/ArunSIddu/veto-68m/resolve/main/v0.6/"   # older files stay where they are, so older installs keep working
+FILES = {   # name: (bytes, sha256) of release 0.6
+    "model.onnx": (273049072, "368525c68d83c8f6f94df8e3e883abf4cca9a247156d15e6e1dd14802d02c2da"),
     "tokenizer.json": (1774352, "792fc231139dfd493103e271c11441590fac090c7af10ddd893a67026eb447c2"),
-    "meta.json": (525, "7b10e78e9ef512665285695d0949fe8845427a18b9c75a0d280be36cb3dfe18b"),
-    "personal.npz": (1264812, "5c725c789bcd65b522901a36414f9d19600ad6b2c09960e0949d6b7f07355521"),
+    "meta.json": (529, "df30febd2efd70f451b7eabcd276e7e058ae5d07bf0374d0257637b37bd3e029"),
+    "personal.npz": (1264812, "61dab9e1c7ba111c809801e8375b63a86d133a273b16528e3eb259f8a0941f3e"),
 }
 
 
@@ -63,11 +63,15 @@ def one(name: str, size: int, want: str, home: str, url: str) -> None:
 
 def download(home: str, tries: int = 8, url: str = URL, files: dict = FILES) -> int:
     os.makedirs(home, exist_ok=True); left = tries
+    mark = lambda: [os.stat(p).st_mtime_ns if os.path.exists(p) else 0 for p in (os.path.join(home, f) for f in files)]
+    was = mark()
     while True:
         before = sum(os.path.getsize(os.path.join(home, f)) for f in os.listdir(home) if f.endswith(".part"))
         try:
             for name, (size, want) in files.items(): one(name, size, want, home, url)
-            print("Model saved to", home); return 0
+            print("Model saved to", home)
+            if any(was) and mark() != was: switched(home)
+            return 0
         except (OSError, ValueError, urllib.error.URLError) as e:
             now = sum(os.path.getsize(os.path.join(home, f)) for f in os.listdir(home) if f.endswith(".part"))
             left = tries if now > before else left - 1    # a slow line that still makes progress never runs out of tries
@@ -76,12 +80,24 @@ def download(home: str, tries: int = 8, url: str = URL, files: dict = FILES) -> 
             time.sleep(min(30, 2 ** (tries - left + 1)))
 
 
+def switched(home: str) -> None:
+    """A newer model has replaced an older one. Let the next action start it: a process that is still running holds the old model, and without
+    its socket file nobody asks it any more, so it stops by itself later. Memories made by another model can't be used by this one; say so."""
+    from . import personal, server
+    if os.path.exists(server.SOCK): os.unlink(server.SOCK)
+    print("The next action uses the new model.")
+    try: learned, new = personal.count(), personal.Personal(os.path.join(home, "personal.npz")).space
+    except Exception: return
+    if learned and personal.space() != new:
+        print("Continuous learning starts again, because what Veto learned belongs to the old model. It needs 300 actions. Your settings, company rules and approvals stay.")
+
+
 SOURCE = "veto-ai[model] @ https://github.com/ArunSiddardha/veto-ai/archive/refs/heads/release.tar.gz"   # no git needed
 
 
 def update(run=subprocess.run) -> int:
     """Only when you ask: install the newest version with pip, then fetch its model files (checked against that version's checksums).
-    What Veto learned is in ~/.veto/ and isn't touched."""
+    Your settings and rules are in ~/.veto/ and aren't touched."""
     from importlib.metadata import version
     old = version("veto-ai"); py = [sys.executable, "-m"]
     if run(py + ["pip", "install", "--quiet", "--upgrade", SOURCE]).returncode:
@@ -89,5 +105,5 @@ def update(run=subprocess.run) -> int:
     new = run(py + ["veto.cli", "--version"], capture_output=True, text=True).stdout.strip() or old     # a fresh process, so the new code answers
     print(f"Veto {old} is already the newest version." if new == old else f"Veto {old} is now {new}. What changed: https://github.com/ArunSiddardha/veto-ai/blob/release/CHANGELOG.md")
     code = run(py + ["veto.cli", "download"]).returncode
-    if not code: print("What Veto learned about your work is kept. If `veto serve` is running, restart it.")
+    if not code: print("Your settings and company rules are kept. The running model switches to the new version by itself within a minute; if you started `veto serve` yourself, restart it.")
     return code

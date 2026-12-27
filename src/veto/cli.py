@@ -32,7 +32,7 @@ def main(argv=None) -> int:
     c.add_argument("--rules-only", action="store_true", help="don't use the model")
     sv = sub.add_parser("serve", help="keep the model loaded (the hooks start this by themselves)"); sv.add_argument("--idle", type=float, default=0, metavar="HOURS", help="stop after this long without work")
     sub.add_parser("doctor", help="check that Veto is protecting Claude Code, and say how to fix it if not")
-    sub.add_parser("update", help="get the newest Veto and model; what it learned about you stays")
+    sub.add_parser("update", help="get the newest Veto and model; your settings and rules stay")
     st = sub.add_parser("setup", allow_abbrev=False, help="set Claude Code up, or print the settings for Codex, Gemini CLI, Cursor or Copilot CLI"); st.add_argument("agent", choices=["claude", "codex", "gemini", "cursor", "copilot"])
     st.add_argument("--print", action="store_true", dest="show", help="only show the settings, change nothing")
     st.add_argument("--no-learn", action="store_true", help="claude: leave learning off")
