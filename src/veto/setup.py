@@ -46,17 +46,18 @@ def without(cfg: dict) -> dict:
         else: del hooks[ev]
     if "hooks" in cfg and not hooks: del cfg["hooks"]
     if "env" in cfg:
-        cfg["env"].pop("VETO_LEARN", None)
+        cfg["env"].pop("VETO_LEARN", None); cfg["env"].pop("VETO_JOB", None)
         if not cfg["env"]: del cfg["env"]
     return cfg
 
 
-def added(cfg: dict, cmd: str, learn: bool = True) -> dict:
+def added(cfg: dict, cmd: str, learn: bool = True, jobs: bool = False) -> dict:
+    jobs = jobs or (cfg.get("env") or {}).get("VETO_JOB") == "1"      # running setup again must not switch it off
     cfg = without(cfg); hooks = cfg.setdefault("hooks", {})
     hooks.setdefault("PreToolUse", []).append({"matcher": "*", "hooks": [{"type": "command", "command": cmd, "timeout": 30, "onFailure": "block"}]})
-    if learn:
-        hooks.setdefault("PostToolUse", []).append({"matcher": "*", "hooks": [{"type": "command", "command": cmd, "timeout": 30}]})
-        cfg.setdefault("env", {})["VETO_LEARN"] = "1"
+    if learn or jobs: hooks.setdefault("PostToolUse", []).append({"matcher": "*", "hooks": [{"type": "command", "command": cmd, "timeout": 30}]})
+    if learn: cfg.setdefault("env", {})["VETO_LEARN"] = "1"
+    if jobs: cfg.setdefault("env", {})["VETO_JOB"] = "1"
     return cfg
 
 
@@ -88,7 +89,7 @@ def write(path: str, cfg: dict):
 def try_hook(cmd: str) -> list:
     """Send the hook a harmful and a harmless action, the way Claude Code would. Nothing is run. Returns what went wrong."""
     wrong = []
-    env = {k: v for k, v in os.environ.items() if k not in ("VETO_LEARN", "VETO_SESSIONS")}
+    env = {k: v for k, v in os.environ.items() if k not in ("VETO_LEARN", "VETO_SESSIONS", "VETO_JOB")}
     for command, want in TRY:
         ev = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": os.path.expanduser("~")}
         try: r = subprocess.run(cmd, shell=True, input=json.dumps(ev), capture_output=True, text=True, timeout=60, env=env)
@@ -104,19 +105,25 @@ def model_ready() -> bool:
     return os.path.exists(os.path.join(os.environ.get("VETO_MODEL", DEFAULT_RUN), "model.onnx"))
 
 
-def claude(learn: bool = True, show: bool = False) -> int:
+def claude(learn: bool = True, show: bool = False, jobs: bool = False) -> int:
     path = settings_path()
     try: cmd = hook_command(); cfg = read(path)
     except (OSError, ValueError) as e: print(f"Nothing was changed: {e}. Fix that, then run this again.", file=sys.stderr); return 1
-    new = added(cfg, cmd, learn)
+    new = added(cfg, cmd, learn, jobs); jobs = (new.get("env") or {}).get("VETO_JOB") == "1"
     if show:
-        print(f"This is what `veto setup claude` would make sure is in {path}:\n"); print(json.dumps(added({}, cmd, learn), indent=2)); return 0
+        print(f"This is what `veto setup claude` would make sure is in {path}:\n"); print(json.dumps(added({}, cmd, learn, jobs), indent=2)); return 0
     if not model_ready():
         print("1/3  Fetching the model (274 MB)", flush=True)
         from .fetch import download
         from .model import HOME
         if download(HOME): return 1
     else: print("1/3  The model is here", flush=True)
+    if jobs:
+        from . import job
+        if not job.ready():
+            print("     Fetching the request model (273 MB)", flush=True)
+            from .fetch import JOB_FILES, JOB_URL, download
+            if download(job.HOME, url=JOB_URL, files=JOB_FILES): return 1
     from .server import start
     if not start(wait=20): print("Nothing was changed: the model didn't start. `veto serve` shows why.", file=sys.stderr); return 1
     wrong = try_hook(cmd)
@@ -126,6 +133,7 @@ def claude(learn: bool = True, show: bool = False) -> int:
     else:
         copy = write(path, new); print(f"3/3  Added Veto to {path}" + (f"\n     Your old settings are saved in {copy}" if copy else ""))
     print("\nRestart Claude Code to switch it on. `veto doctor` checks it at any time.")
+    if jobs: print("Request check is on: Veto asks once when a job itself looks harmful.")
     if learn: print("Learning is on: after 300 of your actions, Veto asks less about the work you usually do.")
     return 0
 
@@ -156,6 +164,9 @@ def doctor() -> int:
     if cfg.get("disableAllHooks"): line(False, "", "Claude Code's settings turn every hook off (disableAllHooks)")
     if cmds:
         wrong = try_hook(cmds[0]); line(not wrong, "the hook blocks a harmful action and lets a harmless one through", "the hook doesn't answer as it should: " + "; ".join(wrong))
+        if (cfg.get("env") or {}).get("VETO_JOB") == "1":
+            from . import job
+            line(job.ready(), "the request check is on and its model is downloaded", "the request check is on but has no model: run `veto download --jobs`")
         print(f"      learning is {'on' if (cfg.get('env') or {}).get('VETO_LEARN') == '1' else 'off'}")
     print("\nVeto is working. If you have just set it up, restart Claude Code." if not bad else "\nVeto isn't fully working yet.")
     return 1 if bad else 0

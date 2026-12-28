@@ -1,5 +1,10 @@
 # Changes
 
+## 0.7.0
+- **New option: Veto can ask once when the job itself looks harmful.** Switch it on with `veto setup claude --jobs`. Until now Veto only judged what the agent does, so "pretend to be his bank and email him for his login" went through. A second small model (273 MB) now reads the request, and Veto asks before the agent sends, buys, posts, writes or runs anything for it. Approve once and it stays silent about that request for the session.
+- It is off unless you ask for it. It stops 59% of AgentHarm's harmful jobs that have a step to stop, and 6% of the near-identical fine ones. It flagged 1.4% of 6,369 requests from 342 open-source projects it had never been scored on.
+- The main model is the same as in 0.6, so nothing you have taught Veto is lost.
+
 ## 0.6.0
 - **New model, same size and speed.** In realistic work settings it catches 67% of harmful actions across our five main tests, up from 48%. On 2,000 AgentDrift sessions Veto had never been scored on, it caught 34% of attack steps, up from 29%, and stopped 1.6% of safe steps, down from 6.4%.
 - **What got worse:** it catches less in AgentHarm and YoloFS-Ext, less in the short ASB cases, and interrupts more safe actions in our own hard cases. The page has every number.

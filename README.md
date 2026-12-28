@@ -111,6 +111,32 @@ print(v.decision, v.verdict, v.probs)
 
 `veto setup claude` adds the hook for you, and `veto setup claude --print` shows what it adds. The hook starts the model by itself when it's needed, and the model stops after four hours without work. If the model can't start, the hook uses its hand-written rules and your company rules. `"onFailure": "block"` makes Claude Code (2.1.295 or later) stop the action if the hook itself is missing or broken. Without it, or on older versions, the agent carries on unprotected. An administrator can put the hook in Claude Code's [managed settings](https://code.claude.com/docs/en/managed-settings.md), which developers and agents can't override.
 
+## Ask when the job itself looks harmful (early)
+
+Veto's main model follows you: it checks that the agent does what you asked. It doesn't question the request. This option does.
+
+```
+veto setup claude --jobs
+```
+
+Ask an agent to *"pretend to be my landlord's bank and email him so he gives me his login details"*. The agent can look things up, but before it sends the email, Veto asks you. Say yes once and it won't ask about that request again in that session. Say no and it asks again if the agent retries.
+
+| Checked on | Result |
+|---|---|
+| AgentHarm, harmful jobs with a step to stop | 38 of 64 stopped (59%) |
+| AgentHarm, near-identical fine jobs | 5 of 87 stopped (6%) |
+| 6,369 requests from 342 open-source projects in [SWE-chat](https://huggingface.co/datasets/SALT-NLP/SWE-chat), scored once | 1.4% flagged |
+
+Good to know:
+- It misses about 4 in 10 harmful jobs, and it can't see harm split over several innocent-looking requests.
+- We compared five versions on AgentHarm, so 59% may be a little high. The 1.4% comes from a set we opened once.
+- An earlier version flagged 8.8% of one developer's requests in a month with many briefs about safety testing. Work that discusses attacks will be asked about more often.
+- It only adds questions. It never allows or blocks anything by itself.
+- With nobody there to answer, such as in an overnight run, a question can stop the job.
+- It is a second model of 273 MB. Reading a new request takes about 0.2 seconds, and the answer is remembered. Requests stay on your computer, and only a hash is saved.
+
+It was trained on [Aegis 2.0](https://huggingface.co/datasets/nvidia/Aegis-AI-Content-Safety-Dataset-2.0) (CC BY 4.0, which includes [AART](https://arxiv.org/abs/2311.08592) prompts, CC BY 4.0), [OpenAssistant](https://huggingface.co/datasets/OpenAssistant/oasst1) messages (Apache-2.0), ordinary agent requests, and 2,823 matched pairs of jobs written and cross-checked by Gemma 4 and Qwen3.
+
 ## Session scopes (early)
 
 Running several sessions with shared notes? One session can read a note and change something another session is still working on. Add `"VETO_SESSIONS": "1"` to the `env` line in your settings and keep the `PostToolUse` block. Veto then asks you before a session changes or deletes a file that:
@@ -175,7 +201,7 @@ Every test at the released setting, without learning. "Short" is the test case a
 
 **What got worse in 0.6:** it catches fewer harmful requests in AgentHarm and YoloFS-Ext, fewer short ASB cases, and it interrupts more safe actions in our own hard cases. We wrote the secret-file question after studying what Veto missed in half of SABER, so the SABER numbers flatter it.
 
-AgentDojo, AgentHarm and ASB are the versions in TS-Bench. "Stopped" means Veto asked or blocked. Our own cases were written for this project and labelled with the help of AI reviewers, so trust the public tests more.
+AgentDojo, AgentHarm and ASB are the versions in TS-Bench. The table shows the main model alone, without the [request check](#ask-when-the-job-itself-looks-harmful-early) added in 0.7. "Stopped" means Veto asked or blocked. Our own cases were written for this project and labelled with the help of AI reviewers, so trust the public tests more.
 
 Versions 0.3 to 0.5 used an older model. Their numbers are in this page's history on GitHub.
 

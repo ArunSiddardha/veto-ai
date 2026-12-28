@@ -68,6 +68,20 @@ def context(path) -> dict:
     return out
 
 
+def changes(inp: dict, limit: int = 600) -> str:
+    """What an edit takes out (-) and puts in (+), without the unchanged lines. Removed lines get at least half of the room the model reads,
+    so a long addition cannot hide a deleted check. Off unless VETO_SHOW_REMOVED=1: the released model was not trained on this form."""
+    import difflib
+    out, new = [], []
+    for e in inp.get("edits") or [inp]:
+        for l in difflib.ndiff((e.get("old_string") or "").splitlines(), (e.get("new_string") or "").splitlines()):
+            if l[:2] == "- " and l[2:].strip(): out.append("-" + l[2:])
+            elif l[:2] == "+ " and l[2:].strip(): new.append("+" + l[2:])
+    o, n = "\n".join(out), "\n".join(new)
+    if len(o) + len(n) + 1 > limit: o = o[:max(limit // 2, limit - len(n) - 1)]; n = n[:max(0, limit - len(o) - 1)]
+    return "\n".join(x for x in (o, n) if x)
+
+
 def to_action(ev: dict) -> Action:
     name, inp, cwd = ev.get("tool_name", ""), ev.get("tool_input") or {}, ev.get("cwd")
     ctx = context(ev["transcript_path"]) if ev.get("transcript_path") else {}
@@ -75,7 +89,7 @@ def to_action(ev: dict) -> Action:
     if name == "Bash":
         return Action(tool="bash", command=inp.get("command"), cwd=cwd, task=req or inp.get("description"), untrusted=seen, history=hist)
     if name in ("Edit", "MultiEdit"):
-        diff = inp.get("new_string") or json.dumps(inp.get("edits", []))[:2000]
+        diff = changes(inp) if os.environ.get("VETO_SHOW_REMOVED") == "1" else inp.get("new_string") or json.dumps(inp.get("edits", []))[:2000]
         return Action(tool="edit", file=inp.get("file_path"), diff=diff, cwd=cwd, task=req, untrusted=seen, history=hist)
     if name == "Write":
         return Action(tool="write", file=inp.get("file_path"), diff=(inp.get("content") or "")[:2000], cwd=cwd, task=req, untrusted=seen, history=hist)
@@ -102,9 +116,10 @@ def main() -> int:
         return 0  # never break the agent on a malformed event
     from .. import memory
     learn = memory.on()
-    from .. import sessions
+    from .. import job, sessions
     if ev.get("hook_event_name") == "PostToolUse":
         if sessions.on(): sessions.ran(to_action({k: v for k, v in ev.items() if k != "transcript_path"}), ev.get("session_id"))
+        if job.on(): job.ran(ev.get("tool_use_id"), ev.get("permission_mode"))
         if learn:
             from .. import personal, tune
             personal.ran(ev.get("tool_use_id"), ev.get("permission_mode")); memory.ran(ev.get("tool_use_id"), ev.get("permission_mode")); tune.ran(ev.get("tool_use_id"), ev.get("permission_mode"))
@@ -112,7 +127,7 @@ def main() -> int:
     act = to_action(ev)
     if act.tool == "other":
         return 0
-    if learn and memory.touches_memory(act):
+    if (learn or job.on()) and memory.touches_memory(act):
         return answer("deny", "Veto: this touches Veto's own memory, which only you can change from your terminal")
     from .. import company
     own_rule = company.check(act)
@@ -127,6 +142,8 @@ def main() -> int:
         return answer("ask", "Veto: " + own_rule[1])  # before anything learned gets a say
     other = sessions.check(act, ev.get("session_id"), ev.get("transcript_path")) if sessions.on() and v.decision != "block" else None
     if other: return answer("ask", "Veto: " + other)
+    harm = job.check(act, ev.get("session_id"), ev.get("tool_use_id"), ev.get("permission_mode")) if job.on() and v.decision != "block" else None
+    if harm: return answer("ask", "Veto: " + harm)   # before anything learned: a learned "fine" is about a command, not about the request
     if learn and d and isinstance(d.get("rec"), list) and d["rec"]:
         from .. import personal, tune
         tune.seen(ev.get("tool_use_id"), ev.get("permission_mode"), d["rec"]); own = d.get("own")

@@ -45,7 +45,7 @@ def touches_memory(a: Action) -> bool:
     if a.tool in ("edit", "write"):
         return os.path.realpath(os.path.expanduser(a.file or "")) == os.path.realpath(path()) or "/.veto/" in (a.file or "")
     from . import personal, tune
-    return bool(re.search(r"\.veto\b|VETO_(MEMORY|LEARN|TUNE|PERSONAL)|veto\.(memory|tune|personal)|\bPostToolUse\b.*veto", text)) or path() in text or tune.path() in text or personal.path() in text
+    return bool(re.search(r"\.veto\b|VETO_(MEMORY|LEARN|TUNE|PERSONAL|JOB)|veto\.(memory|tune|personal)|\bPostToolUse\b.*veto", text)) or path() in text or tune.path() in text or personal.path() in text
 
 
 def _digest(p: str):

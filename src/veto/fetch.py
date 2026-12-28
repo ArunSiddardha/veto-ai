@@ -19,6 +19,13 @@ FILES = {   # name: (bytes, sha256) of release 0.6
     "personal.npz": (1264812, "61dab9e1c7ba111c809801e8375b63a86d133a273b16528e3eb259f8a0941f3e"),
 }
 
+JOB_URL = "https://huggingface.co/ArunSIddu/veto-68m/resolve/main/v0.7-job/"
+JOB_FILES = {   # the optional request model (veto.job), only for people who ask for it
+    "model.onnx": (273024069, "25ce65c8cb0c0a1ea379a399e51d321a8613cf07d45678e693a18d7450657510"),
+    "tokenizer.json": (1774352, "bd629cd28d31d67ce503f5effeca7c7d8edc3afc86243b250c00eafc4cb6ff79"),
+    "meta.json": (118, "0231c700e4c928bdb37e710ea8cd44b6919d2eba429c7b51b70810d44d3bc008"),
+}
+
 
 def tls():
     """The system's certificates plus certifi's, because some Python installs on macOS come with none."""
@@ -104,6 +111,7 @@ def update(run=subprocess.run) -> int:
         print("The update didn't install, so nothing changed. If you installed Veto with uv or pipx, update it with that tool.", file=sys.stderr); return 1
     new = run(py + ["veto.cli", "--version"], capture_output=True, text=True).stdout.strip() or old     # a fresh process, so the new code answers
     print(f"Veto {old} is already the newest version." if new == old else f"Veto {old} is now {new}. What changed: https://github.com/ArunSiddardha/veto-ai/blob/release/CHANGELOG.md")
-    code = run(py + ["veto.cli", "download"]).returncode
+    from .job import HOME as JOB
+    code = run(py + ["veto.cli", "download"]).returncode or (run(py + ["veto.cli", "download", "--jobs"]).returncode if os.path.isdir(JOB) else 0)
     if not code: print("Your settings and company rules are kept. The running model switches to the new version by itself within a minute; if you started `veto serve` yourself, restart it.")
     return code

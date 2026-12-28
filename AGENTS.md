@@ -33,7 +33,7 @@ For an agent other than Claude Code, run the script with `--no-setup`, then `~/.
 ~/.veto/app/bin/veto doctor
 ```
 
-It should print four lines that start with `ok`, and end with "Veto is working". A line that starts with `FIX` says what to run. For Codex, Gemini CLI, Cursor and Copilot CLI, `doctor` will say Claude Code isn't set up; that's expected.
+It should print four lines that start with `ok` (five with the request check), and end with "Veto is working". A line that starts with `FIX` says what to run. For Codex, Gemini CLI, Cursor and Copilot CLI, `doctor` will say Claude Code isn't set up; that's expected.
 
 To see it judge, without running anything:
 
@@ -48,6 +48,7 @@ To see it judge, without running anything:
 
 - They must restart Claude Code before Veto is on. You can't do that for them.
 - Veto will sometimes ask or block. It also misses things: in realistic work it missed about a third of the harmful actions across our five main tests. They should keep backups, access limits and code review.
+- There is an optional second check: `~/.veto/app/bin/veto setup claude --jobs` fetches another 273 MB, and Veto then asks once when the job itself looks harmful. It is off by default. Mention it, and turn it on only if they want it.
 - To remove it, they run `~/.veto/app/bin/veto setup claude --remove` in their own terminal.
 
 ## Rules for you

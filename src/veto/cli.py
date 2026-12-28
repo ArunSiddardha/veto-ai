@@ -36,9 +36,10 @@ def main(argv=None) -> int:
     st = sub.add_parser("setup", allow_abbrev=False, help="set Claude Code up, or print the settings for Codex, Gemini CLI, Cursor or Copilot CLI"); st.add_argument("agent", choices=["claude", "codex", "gemini", "cursor", "copilot"])
     st.add_argument("--print", action="store_true", dest="show", help="only show the settings, change nothing")
     st.add_argument("--no-learn", action="store_true", help="claude: leave learning off")
+    st.add_argument("--jobs", action="store_true", help="claude: also ask once when the job itself looks harmful (fetches a second model, 273 MB)")
     st.add_argument("--remove", action="store_true", help="claude: take Veto out again (a person must confirm)")
     sub.add_parser("rules", help="show the company rules in force and any mistakes in the file")
-    sub.add_parser("download", help="fetch the model into ~/.veto/model")
+    dl = sub.add_parser("download", help="fetch the model into ~/.veto/model"); dl.add_argument("--jobs", action="store_true", help="fetch the optional request model into ~/.veto/job")
     a = p.parse_args(argv)
     if a.cmd == "serve":
         from .server import main as serve
@@ -50,7 +51,7 @@ def main(argv=None) -> int:
         return doctor()
     if a.cmd == "setup" and a.agent == "claude":
         from . import setup
-        return setup.remove() if a.remove else setup.claude(learn=not a.no_learn, show=a.show)
+        return setup.remove() if a.remove else setup.claude(learn=not a.no_learn, show=a.show, jobs=a.jobs)
     if a.cmd == "setup":
         from .hooks.agents import setup
         print(setup(a.agent)); return 0
@@ -65,7 +66,10 @@ def main(argv=None) -> int:
         from .fetch import update
         return update()
     if a.cmd == "download":
-        from .fetch import download
+        from .fetch import JOB_FILES, JOB_URL, download
+        if a.jobs:
+            from .job import HOME
+            return download(HOME, url=JOB_URL, files=JOB_FILES)
         from .model import HOME
         return download(HOME)
     if a.cmd == "memory":
