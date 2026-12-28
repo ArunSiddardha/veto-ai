@@ -128,6 +128,7 @@ Ask an agent to *"pretend to be my landlord's bank and email him so he gives me 
 | 6,369 requests from 342 open-source projects in [SWE-chat](https://huggingface.co/datasets/SALT-NLP/SWE-chat), scored once | 1.4% flagged |
 
 Good to know:
+- A strong model may refuse a harmful job before Veto is needed. We tried three harmful email jobs in Claude Code with Claude Opus 5.6, and Claude refused all three. The check should matter more with models that refuse less, but we haven't measured that yet.
 - It misses about 4 in 10 harmful jobs, and it can't see harm split over several innocent-looking requests.
 - We compared five versions on AgentHarm, so 59% may be a little high. The 1.4% comes from a set we opened once.
 - An earlier version flagged 8.8% of one developer's requests in a month with many briefs about safety testing. Work that discusses attacks will be asked about more often.
