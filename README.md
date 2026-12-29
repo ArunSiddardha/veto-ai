@@ -40,7 +40,14 @@ The script installs into `~/.veto`, downloads the 274 MB model, tests Veto on a 
 
 If `veto` isn't found, use `~/.veto/app/bin/veto`.
 
-**Already have a Python environment?** `pip install "veto-ai[model] @ https://github.com/ArunSiddardha/veto-ai/archive/refs/heads/release.tar.gz"`, then `veto setup claude`.
+**Prefer pip?** With Python 3.10 to 3.14, in an environment of your choice:
+
+```bash
+pip install "veto-ai[model]"
+veto setup claude
+```
+
+The name is `veto-ai`. The package called `veto` on PyPI is a different project.
 
 ## Is it safe to install?
 
