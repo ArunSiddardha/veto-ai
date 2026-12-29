@@ -96,3 +96,21 @@ def test_private_list_and_forget(hook, capsys):
 def test_broken_file_means_ask(hook):
     for _ in range(4): hook("rm old.txt")
     open(memory.path(), "w").write("nonsense"); assert hook("rm old.txt") == "ask"
+
+
+def test_no_command_text_is_saved(hook):
+    for c in ("deploy --to ZEBRA /Users/me/ZEBRA.txt", "git push origin ZEBRA", "python3 -c 'print(\"ZEBRA\")'", "FOO=ZEBRA make all"):
+        for _ in range(2): hook(c)
+    text = open(memory.path()).read(); assert "ZEBRA" not in text and "print(" not in text and memory.listing()
+
+
+def test_text_saved_by_older_versions_is_cleared(hook):
+    import json
+    hook("deploy x"); d = json.load(open(memory.path())); k = next(iter(d["learned"])); d["learned"][k]["show"] = "deploy ZEBRA --to /srv/ZEBRA"; d["pending"]["u"] = {"k": "a", "t": 9e9, "cwd": "/p", "show": "rm -rf ZEBRA"}
+    json.dump(d, open(memory.path(), "w")); n = d["learned"][k]["n"]; r = memory.listing()[0]
+    assert "ZEBRA" not in open(memory.path()).read() and r["n"] == n
+
+
+def test_labels():
+    lab = lambda c: memory.label(Action(tool="bash", command=c))
+    assert lab("git push --force origin main") == "git push" and lab("cd /x && ./tools/deploy.sh secret") == "cd, deploy.sh" and lab("") == "" and all(memory.LABEL.fullmatch(lab(c)) for c in ("a b", "git -C /x/y push", "sudo rm -rf /", "x" * 90, "echo hi | tee f"))

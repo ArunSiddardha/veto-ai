@@ -39,6 +39,22 @@ If `veto` isn't found, use `~/.veto/app/bin/veto`.
 
 **Already have a Python environment?** `pip install "veto-ai[model] @ https://github.com/ArunSiddardha/veto-ai/archive/refs/heads/release.tar.gz"`, then `veto setup claude`.
 
+## Is it safe to install?
+
+Veto reads what your agent does, so you should know what it does with that.
+
+| Question | Answer |
+|---|---|
+| Does it send my commands, files or emails anywhere? | No. The model runs on your computer. Veto goes online only when you install it, or run `veto download` or `veto update`. |
+| What does it save? | Numbers, times and hashes, in `~/.veto/`. For approvals you gave, also the program names (such as `git push`) and the folder, so you can review them with `veto memory list`. Not the full command, and not the text of a file or a message. |
+| Does it need admin rights? | No. It never uses sudo. It changes one file outside its own folder, `~/.claude/settings.json`, and saves a copy first. |
+| Can it do something harmful itself? | It can only allow, ask or block, and it doesn't run the action it is checking. One option that is off by default, `VETO_PREVIEW=1` (Mac only), tries a shell command in a throwaway copy of your project, with no internet, to show what it would change. |
+| What if it crashes? | Claude Code is told to block the action, so a broken Veto doesn't let things through. `veto doctor` tells you what's wrong. |
+| Can I check the code? | Yes, all of it is in this repository, and the model file is checked against a fingerprint in the code when it downloads. |
+| How do I remove it? | `veto setup claude --remove`, then delete `~/.veto`. |
+
+It doesn't replace your own care: see [what it still misses](#good-to-know).
+
 ## Continuous learning
 
 Everyone works differently, so one fixed setting can't suit all. Veto learns yours.
@@ -47,7 +63,7 @@ Everyone works differently, so one fixed setting can't suit all. Veto learns you
 - **It carries over to new commands.** You don't have to run the exact same command twice. Similar work is enough.
 - **It learns in milliseconds.** Remembering an action and learning from it adds about 1 ms per check, with no GPU and no training run.
 - **It keeps its guard up.** Learning never relaxes a block, or a question about production or code fetched from the network.
-- **It stays private.** Veto stores numbers that describe each action, not the command itself, in `~/.veto/` on your computer. It connects to the internet only when you run `veto download` or `veto update`, and it turns off the telemetry in the library that runs the model.
+- **It stays private.** Veto stores numbers that describe each action, not the command itself, in `~/.veto/` on your computer. For approvals you gave, it also keeps the program names and the folder. It connects to the internet only when you run `veto download` or `veto update`, and it turns off the telemetry in the library that runs the model.
 - **Your agent can't quietly switch it off.** If an agent tries to stop Veto, uninstall it or change its settings, you get asked first. Code that hides the file name can still get past this.
 
 We replayed 35,585 actions from one developer's December, in the order they happened:
@@ -220,10 +236,11 @@ How well each model separates harmful actions from safe ones, on the same cases 
 
 ProtectAI and agent-guard look for injected instructions only, so they read what the agent read and not the action. ModernBERT-bash reads shell commands only. YoloFS-Ext separated none of the models, and RedCode has no safe cases to compare. We haven't tested Llama Prompt Guard 2. Larger guards can catch more.
 
-**Good to know**
+### Good to know
 
 - Veto is a research preview. Run it next to your agent's own permissions, as a second pair of eyes. In realistic settings it still misses about a third of the harmful actions across our five main tests, and most of them in AgentHarm, RedCode and YoloFS-Ext. On 2,000 AgentDrift sessions that no version of Veto had been scored on, the new model caught 34% of the attack steps, up from 29%, and stopped 1.6% of the safe ones, down from 6.4%.
 - Veto reads about 512 tokens at a time: the action first, then your request, then the text the agent just read. When that text is long, Veto doesn't see all of it. Long shell commands are read part by part since 0.7.1. Before that, the model saw only the first 2,000 characters or so. A harmful line hidden in a long command is still easier to miss: in our test Veto stopped 50% of them, against 60% for the same lines on their own.
+- When an agent goes beyond your request by itself, for example by paying more than you allowed or sending to the wrong person, Veto usually misses it. On 60 invented personal-assistant cases it stopped or asked about 23%, and it interrupted 20% of matching harmless actions. It is much better when a web page or message tricks the agent.
 - The everyday numbers come from one developer. Learning is there so yours can settle at your own level.
 
 ## How it was trained

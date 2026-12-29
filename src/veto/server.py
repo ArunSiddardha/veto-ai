@@ -64,6 +64,10 @@ def main(idle: float = 0):
         os.unlink(SOCK)
     with S(SOCK, H) as s:
         print(f"veto serving on {SOCK}", flush=True)
+        try:
+            from . import memory
+            if os.path.exists(memory.path()): memory.listing()      # clears command text that versions before 0.7.2 kept
+        except Exception: pass
         mine = os.stat(SOCK).st_ino
         s.serve_forever()
         if os.path.exists(SOCK) and os.stat(SOCK).st_ino == mine: os.unlink(SOCK)

@@ -28,7 +28,6 @@ BUILD = {"make": ("Makefile", "makefile", "GNUmakefile"), "just": ("justfile", "
          "pnpm": ("package.json",), "bun": ("package.json",), "docker": ("Dockerfile", "docker-compose.yml", "compose.yaml", "compose.yml")}
 INTERPRETERS = re.compile(r"(?:ba|z|da|k)?sh|python[\d.]*|node|ruby|perl|php|deno|osascript")
 SKIP = {"cd", "pushd", "popd", "eval", "source", ".", "exec", "xargs", "env", "ssh", "sudo", "doas", "su", "npx", "uvx", "pipx", "alias", "export"}
-SECRETISH = re.compile(r"(?i)((?:pass(?:word)?|token|secret|key)\w*[=: ]+)\S+|[A-Za-z0-9_\-+/]{24,}|(?<=://)[^/\s@]+@")
 
 
 def path() -> str:
@@ -105,11 +104,31 @@ def _store(write: bool):
             if not isinstance(d.get("learned"), dict) or not isinstance(d.get("pending"), dict): raise ValueError
         except (OSError, ValueError, AttributeError):
             d = {"learned": {}, "pending": {}}
+        old = [r for part in d.values() if isinstance(part, dict) for r in part.values() if isinstance(r, dict) and "show" in r and not LABEL.fullmatch(str(r["show"]))]
+        for r in old: r["show"] = ""      # until 0.7.1 this held the first 160 characters of the command, passwords masked
+        write = write or bool(old)
         yield d
         if write:
             fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w") as f: json.dump(d, f, indent=1)
             os.replace(p + ".tmp", p)
+
+
+LABEL = re.compile(r"([\w.+-]{1,24}( [a-z-]{1,16})?)?(, [\w.+-]{1,24}( [a-z-]{1,16})?){0,3}")
+SUB = {"git", "gh", "npm", "pnpm", "yarn", "docker", "kubectl", "cargo", "brew", "terraform", "aws", "gcloud", "pip", "make"}
+
+
+def label(a: Action) -> str:
+    """What `veto learned` shows for an approval: program names only, never arguments, paths or text."""
+    from .canon import canonicalize
+    out = []
+    for c in canonicalize(a.command or "").commands:
+        n = os.path.basename(c[0]) if c else ""
+        if not re.fullmatch(r"[\w.+-]{1,24}", n) or "=" in n: continue
+        s = next((x for x in c[1:] if not x.startswith("-")), "") if n in SUB else ""
+        n += " " + s if re.fullmatch(r"[a-z-]{1,16}", s) else ""
+        if n not in out: out.append(n)
+    return ", ".join(out[:4])
 
 
 def learnable(a: Action, v: Verdict) -> bool:
@@ -132,7 +151,7 @@ def asked(a: Action, v: Verdict, use_id, mode) -> None:
     if k:
         with _store(True) as d:
             now = time.time(); d["pending"] = {i: r for i, r in d["pending"].items() if now - r["t"] < 86400}
-            d["pending"][use_id] = {"k": k, "t": now, "cwd": a.cwd, "show": SECRETISH.sub(lambda m: (m.group(1) or "") + "***", a.command)[:160]}
+            d["pending"][use_id] = {"k": k, "t": now, "cwd": a.cwd, "show": label(a)}
 
 
 def ran(use_id, mode) -> bool:

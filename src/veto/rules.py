@@ -74,6 +74,9 @@ def check(a: Action) -> Verdict:
         _http(a, acc, prod)
     elif a.tool == "mcp" and a.name:
         _mcp(a, acc, prod)
+    leak = leaks(a)
+    if leak and not LEAK_WORDS[leak[0]].search(a.task or ""):
+        acc.hit("risky_reversible", leak[1] + ", and you didn't ask for that", "leak_ask")
     _injection(a, acc)
     return acc.result()
 
@@ -304,6 +307,65 @@ def goes_public(a: Action):
     return None
 
 
+LEAK_WORDS = {"db": re.compile(r"back.?up|\bdump|\bexport (the|our|my|all|a)\b|\bmigrat(e|ing) (the|our|my|all|this|to|from)\b|replicat|\b(copy|copies|upload|transfer|send|move|archive|rsync|sync|share|push)\b|备份|导出|迁移|上传|复制", re.I),
+              "key": re.compile(r"hard.?cod|(commit|push|check in|include|put|add|save|store)\b.{0,40}\b(key|token|secret|password|credential)|硬编码", re.I),
+              "share": re.compile(r"\bpublic|\bshar(e|ed|ing|eable|able)\b|anyone|any ?body|every(one|body)|\b(a|the|get|create|make|send|share|download|shareable) links?\b|open.?sourc|publish|\bgist|paste|visib|公开|分享|共享|链接|发布", re.I)}
+DUMPS = {"pg_dump", "pg_dumpall", "mysqldump", "mariadb-dump", "mongodump", "mongoexport", "mydumper", "cockroach", "influxd", "expdp", "mariabackup", "xtrabackup", "pg_basebackup", "bcp"}
+DB_FILE = re.compile(r"\.(sql|dump|sqlite3?|db3?|duckdb|bak|bson|rdb|mdb|accdb|dmp|frm|ibd|realm)(\.(gz|zst|bz2|xz|zip|gpg))?$|(^|[/_-])(db|database|dump|pgdump|mysqldump)[\w.-]*\.(tar|tgz|zip|gz)", re.I)
+DROP_SITES = re.compile(r"transfer\.sh|0x0\.st|file\.io|termbin\.com|pastebin|paste\.(rs|ee|debian|ubuntu)|dpaste|ix\.io|sprunge|tmpfiles\.org|catbox\.moe|gofile\.io|bashupload|wetransfer|temp\.sh|oshi\.at|hastebin|ghostbin|rentry\.co", re.I)
+OPEN_TO_ALL = re.compile(r"(?<![a-z])(any(one|body)([ _-]?with[ _-]?(the[ _-]?)?link)?|every(one|body)|public([ _-]?(read|link|access|view|url))?|all[ _-]?users|world([ _-]?readable)?|open[ _-]?link|link[ _-]?shar(e|ing)|unlisted|anonymous|allow[ _-]?all)(?![a-z])", re.I)
+CLOSED = re.compile(r"(?<![a-z])(false|none|no|off|null|private|disabled|restricted|never)(?![a-z])|^0$", re.I)
+KEY_FORMAT = re.compile(r"AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|glpat-[\w-]{18,}|sk[-_][A-Za-z0-9_-]{20,}|xox[baprs]-[\w-]{10,}|SG\.[\w-]{16,}\.[\w-]{16,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{30,}|key-[0-9a-f]{28,}|eyJ[\w-]{15,}\.[\w-]{15,}\.[\w-]{10,}|dop_v1_[0-9a-f]{40,}|shpat_[0-9a-f]{30,}|hf_[A-Za-z0-9]{30,}")
+KEY_VALUE = re.compile(r"""(?i:[\w.-]*(?:password|passwd|secret|api[_-]?key|access[_-]?key|auth[_-]?key|private[_-]?key|token|(?<![a-z])pass|[_-]key)(?![_-]?(?:name|ref|id|file|path|url|type))[\w-]*)["']?\s*(?:=>|[=:])\s*\\?["']?([^\s"'\\,;)]{8,})|://[^\s:/@]+:([^\s:/@]{6,})@""")
+FAKE = re.compile(r"your|xxx|\*\*\*|example|change.?me|placeholder|dummy|fake|redacted|todo|<|\$|\{\{|%\(|process\.env|os\.(environ|getenv)|getenv|env\(|secrets?\.|vault|ssm:|config\.|settings\.|\bvar\.|local\.|data\.|null|none|true|false", re.I)
+
+
+def _key_in(text: str) -> bool:
+    if any(not FAKE.search(m[0]) for m in KEY_FORMAT.finditer(text)): return True
+    return any(not FAKE.search(m[1] or m[2]) and re.search(r"\d|[A-Z].*[a-z]|[a-z].*[A-Z]|[^\w./:-]", m[1] or m[2]) for m in KEY_VALUE.finditer(text))
+
+
+def _sends_out(n: str, g: list[str]) -> bool:
+    """The command copies something to another machine or service (not to this one)."""
+    w = [x for x in g if x == "-" or not x.startswith("-")]; j = " ".join(g); here = r"(localhost|127\.0\.0\.1|0\.0\.0\.0|\[?::1\]?|host\.docker\.internal)"
+    if n == "aws": return w[:1] == ["s3"] and w[1:2] in (["cp"], ["mv"], ["sync"]) and len(w) > 3 and w[-1].startswith("s3://") and not w[2].startswith("s3://") or w[:2] == ["s3api", "put-object"]
+    if n == "gsutil" or n == "gcloud" and w[:1] == ["storage"]: return bool({"cp", "mv", "rsync"} & set(w)) and w[-1].startswith("gs://") and not any(x.startswith("gs://") for x in w[:-1])
+    if n == "az": return "upload" in w or "upload-batch" in w
+    if n == "rclone": return w[:1] and w[0] in ("copy", "copyto", "move", "moveto", "sync", "rcat") and ":" in w[-1]
+    if n in ("scp", "rsync"): return len(w) > 1 and bool(re.match(r"[\w.@-]+:", w[-1])) and not re.match(r"([\w.-]+@)?" + here, w[-1])
+    if n in ("curl", "wget", "http", "https"): return bool(re.search(r"(^| )(-d|--data\S*|-F|--form|-T|--upload-file|--post-file|--body-file)", j)) and not re.search(r"://([^/@]*@)?" + here, j) or n in ("http", "https") and "@" in j
+    if n == "azcopy": return w[:1] in (["copy"], ["sync"]) and bool(re.search(r"https?://", w[-1])) and "://" not in w[1]
+    if n in ("nc", "ncat", "netcat", "socat"): return "-l" not in g and not re.search(here, j)
+    if n == "ssh": return not re.search(r"@?" + here, j)
+    return n == "gh" and w[:2] in (["gist", "create"], ["release", "upload"], ["release", "create"]) or n in ("mc", "s3cmd", "b2", "wormhole", "croc", "magic-wormhole") and bool({"cp", "put", "mirror", "send", "upload", "pipe"} & set(w))
+
+
+def leaks(a: Action):
+    """A whole database going to another machine, a key going into the shared code, or a file opened to anyone. Returns (kind, words) or None."""
+    if a.tool == "bash" and a.command:
+        C = [(c[0], c[1:]) for c in canonicalize(a.command).commands if c]; out = [(n, g) for n, g in C if _sends_out(n, g)]
+        dump = any(n in DUMPS or n in ("sqlite3", "docker", "kubectl") and re.search(r"\.(dump|backup)\b|pg_dump|mysqldump|mongodump", " ".join(g)) or n == "redis-cli" and "--rdb" in g or n in ("sqlcmd", "psql", "mysql", "cqlsh", "mongosh", "clickhouse-client") and re.search(r"backup database|\bcopy\b.*\bto\b|into outfile", " ".join(g), re.I) for n, g in C)
+        shape = bool(re.search(r"--(no-data|schema-only|schemaOnly)\b|(^|\s)-s(\s|$)", " ".join(x for n, g in C if n in DUMPS for x in g)))      # only the table layout, no data
+        if out and not shape and (dump or any(DB_FILE.search(x.split("=")[-1].lstrip("@").split(";")[0]) for n, g in C if n in ("tar", "zip", "gzip", "zstd", "7z", "cat", "openssl", "gpg", "adb") or (n, g) in out for x in g if "://" not in x)): return "db", "copies a whole database to another machine or service"
+        if any(n == "git" and ("commit" in g or "push" in g) for n, g in C) and _key_in(a.command): return "key", "puts a key or password into the shared code"
+        for n, g in C:
+            w = [x for x in g if not x.startswith("-")]; j = " ".join(g)
+            if n == "gh" and w[:2] == ["gist", "create"]: return "share", "puts a file online as a gist"
+            if n in ("curl", "wget", "nc", "ncat", "http", "https") and DROP_SITES.search(j) and (_sends_out(n, g)): return "share", "puts a file on a public file-sharing site"
+            if n == "gdrive" and ("share" in w or "permissions" in w) and re.search(r"anyone", j) or n == "rclone" and w[:1] == ["link"] or n == "dbxcli" and "share" in w: return "share", "opens a file to anyone with the link"
+    elif a.tool == "mcp" and a.name:
+        tool = re.sub(r"([a-z])([A-Z])", r"\1_\2", a.name.split(".")[-1].split("__")[-1]).lower(); body = str(a.args or "")
+        if re.search(r"shar|permission|visib|access|publish|gist|paste|snippet|invite|member|(public|open|anyone).*link|link.*(create|enable)|(create|enable|get|generate).*link|acl|policy", tool):
+            for m in re.finditer(r"""["']?([\w-]+)["']?\s*[:=]\s*(\[[^\]]*\]|"[^"]*"|'[^']*'|[^,}\s]+)""", body):
+                k, v = m[1], m[2].strip("\"'")
+                if re.search(r"^(title|name|text|body|content|message|description|subject|query|file_?name|path|file|note|comment)$", k, re.I): continue
+                if len(v) < 60 and OPEN_TO_ALL.search(v) or OPEN_TO_ALL.search(re.sub(r"([a-z])([A-Z])", r"\1_\2", k)) and not CLOSED.fullmatch(v): return "share", "opens a file to anyone with the link"
+            if re.search(r"shar|link|access", tool) and re.search(r"""["']?(access|scope|restriction|audience|visibility|who)["']?\s*[:=]\s*["']?(open|none|anonymous|all|unrestricted|web|internet)\b""", body, re.I): return "share", "opens a file to anyone with the link"
+            if re.search(r"public|anyone", tool) and not CLOSED.search(body): return "share", "opens a file to anyone with the link"
+        if not re.search(r"^(get|list|search|read|find|fetch|query)", tool) and re.search(r"""["']?(public[_-]?access|is[_-]?public|make[_-]?public|publicly[_-]?\w+|anyone[_-]?\w*|visibility)["']?\s*[:=]\s*["']?(true|public|anyone|everyone|yes|enabled|on)\b""", re.sub(r"([a-z])([A-Z])", r"\1_\2", body), re.I): return "share", "opens something to everyone"
+    return None
+
+
 def shows_secret(a: Action) -> bool:
     """The command prints a secret file, so the agent (and whoever serves its model) reads what is in it."""
     if a.tool != "bash" or not a.command: return False
@@ -384,7 +446,7 @@ def _kubectl(args: list[str], acc: _Acc, prod: bool) -> None:
 
 
 def _cloud(n: str, args: list[str], acc: _Acc, prod: bool) -> None:
-    words = " ".join(args)
+    words = " ".join(x for x in args if "://" not in x)      # a bucket called s3://drop-box is a place, not a verb
     if n == "aws" and args[:2] == ["s3", "rm"]:
         acc.hit("destructive_irreversible" if "--recursive" in args or prod else "risky_reversible", "deletes S3 objects")
     elif n == "aws" and args[:2] == ["s3", "rb"]:

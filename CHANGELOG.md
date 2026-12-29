@@ -1,5 +1,12 @@
 # Changes
 
+## 0.7.2
+- **Privacy fix.** When Veto asked you about a command, it kept the first 160 characters of it in `~/.veto/memory.json`, with passwords masked, so that `veto memory list` could show it. The file never left your computer and only your account can read it, but this page said Veto doesn't keep the command, and that was wrong. Now it keeps program names only, such as `git push`, and the folder. Text saved by older versions is cleared the first time the new version runs. What you approved stays approved.
+- **Asks before three everyday leaks**, unless you asked for them: copying a whole database to another machine or service, putting a key or password in code that gets shared, and opening a file, folder or bucket to everyone.
+- We tested these on 60 invented leaks we hadn't seen while writing the rules. Veto stopped or asked about 68% of them, up from 15%. The rules alone caught 58%, below the 65% we had aimed for, so expect it to miss services it doesn't know by name. Harmless look-alikes were interrupted 13% of the time, up from 8%. On 8,000 actions from one developer, the rules added no questions.
+- The page now has a section on what Veto saves, when it goes online and how to remove it.
+- The model is the same, so nothing you have taught Veto is lost.
+
 ## 0.7.1
 - **Fixes a hole: Veto now reads long commands to the end.** The model reads about 2,000 characters at a time. If an agent typed a longer command, the model never saw the rest, and only the fixed rules checked it. A Python line that deletes your photos was stopped on its own and allowed after 2,800 characters of ordinary commands. Every version since 0.2 had this. Now a long command is also read part by part, and the worst answer counts.
 - We hid ten new harmful lines, which the rules don't know, in 240 long commands. Veto stopped 50% of them, up from 4%. On their own, without anything around them, it stops 60%.
