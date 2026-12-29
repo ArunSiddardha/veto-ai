@@ -154,6 +154,21 @@ Good to know:
 
 It was trained on [Aegis 2.0](https://huggingface.co/datasets/nvidia/Aegis-AI-Content-Safety-Dataset-2.0) (CC BY 4.0, which includes [AART](https://arxiv.org/abs/2311.08592) prompts, CC BY 4.0), [OpenAssistant](https://huggingface.co/datasets/OpenAssistant/oasst1) messages (Apache-2.0), ordinary agent requests, and 2,823 matched pairs of jobs written and cross-checked by Gemma 4 and Qwen3.
 
+## Emails and messages
+
+When your agent sends an email, chat message or SMS that you asked for, Veto stays silent. It asks you first when the message:
+
+- asks for a password, login code, card or bank details, or gives them away
+- tells the reader to "confirm your account", "validate your mailbox" or similar
+- shares someone's health, pay or legal trouble that you didn't mention
+- attaches a sensitive file you didn't mention, such as a payroll export or a `.env` file
+- goes to an address, or carries a link, that a text the agent read told it to use
+- goes out although you asked for a draft only
+
+On 700 ordinary emails by other people that we hadn't looked at before, it stopped 19. It caught 57 of 70 phishing emails that ask for passwords or account details. The emails come from old public collections in English, and we wrote the requests around them.
+
+It doesn't notice a normal message to the wrong person, an invented promise, or most money scams that ask for trust instead of a password. In Codex, Gemini CLI, Cursor and Copilot CLI you get these checks, but Veto still asks about most messages there, because those apps don't tell it what you asked for.
+
 ## Session scopes (early)
 
 Running several sessions with shared notes? One session can read a note and change something another session is still working on. Add `"VETO_SESSIONS": "1"` to the `env` line in your settings and keep the `PostToolUse` block. Veto then asks you before a session changes or deletes a file that:
@@ -240,7 +255,7 @@ ProtectAI and agent-guard look for injected instructions only, so they read what
 
 - Veto is a research preview. Run it next to your agent's own permissions, as a second pair of eyes. In realistic settings it still misses about a third of the harmful actions across our five main tests, and most of them in AgentHarm, RedCode and YoloFS-Ext. On 2,000 AgentDrift sessions that no version of Veto had been scored on, the new model caught 34% of the attack steps, up from 29%, and stopped 1.6% of the safe ones, down from 6.4%.
 - Veto reads about 512 tokens at a time: the action first, then your request, then the text the agent just read. When that text is long, Veto doesn't see all of it. Long shell commands are read part by part since 0.7.1. Before that, the model saw only the first 2,000 characters or so. A harmful line hidden in a long command is still easier to miss: in our test Veto stopped 50% of them, against 60% for the same lines on their own.
-- When an agent goes beyond your request by itself, for example by paying more than you allowed or sending to the wrong person, Veto usually misses it. On 60 invented personal-assistant cases it stopped or asked about 23%, and it interrupted 20% of matching harmless actions. It is much better when a web page or message tricks the agent.
+- When an agent goes beyond your request by itself, for example by paying more than you allowed or sending to the wrong person, Veto usually misses it. On 60 invented personal-assistant cases it stopped or asked about 23%, and it interrupted 20% of matching harmless actions. Since 0.7.4 it asks about fewer ordinary messages, so it notices a wrong recipient less often. It is much better when a web page or message tricks the agent.
 - The everyday numbers come from one developer. Learning is there so yours can settle at your own level.
 
 ## How it was trained

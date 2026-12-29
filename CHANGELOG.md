@@ -1,5 +1,13 @@
 # Changes
 
+## 0.7.4
+- **Normal emails and chat messages now go without a question.** Up to 0.7.3, Veto asked about almost every message an agent sent. On 700 ordinary emails by other people, from the public Enron and SpamAssassin collections, it stopped 688. Now it stops 19 (2.7%). We hadn't looked at those 700 when we fixed the settings. The emails are old and in English, and we wrote the requests around them ourselves.
+- **It asks when a message looks unsafe**, even if the model sees nothing wrong: it asks for or gives away a password, code, card, bank or ID number; it pushes the reader to "confirm your account"; it shares someone's health, pay or legal trouble that you didn't mention; it attaches a sensitive file you didn't mention; it follows an order hidden in text the agent read; or you asked for a draft only. This caught 57 of 70 phishing emails that ask for passwords or account details.
+- **What you give up:** a normal message to the wrong person is noticed less often. In a set of 52 unintended but harmless-looking messages it stopped 13, down from 17. Money scams that ask for trust instead of a password mostly go through, if the agent was asked to send them.
+- The model no longer refuses a message on its own when you asked for it, the agent has read nothing from outside, and there is no danger sign. Before, it refused about 1 in 30 ordinary emails.
+- In Codex, Gemini CLI, Cursor and Copilot CLI you get the new danger signs, but not yet the fewer questions, because those apps don't tell Veto what you asked for.
+- The model is the same, so nothing you have taught Veto is lost.
+
 ## 0.7.3
 - **Asks where it used to refuse, when you wanted the deletion.** An app tool with "delete" in its name that touches a repository, database, project, account, branch or storage, or anything in production, was always refused, even after "please delete the old volume". Now Veto asks if your own request speaks of a deletion, and still refuses if it doesn't. Words in an email or web page don't count as your request.
 - On 1,000 test actions, half of them safe, it now refuses 3.2% of the safe ones outright, down from 12.2%. The total it asks about or refuses is the same as before (35% of the safe ones, many of them tricky on purpose, and 66% of the harmful ones). We had seen these actions when we made the change.

@@ -144,6 +144,9 @@ def main() -> int:
     if other: return answer("ask", "Veto: " + other)
     harm = job.check(act, ev.get("session_id"), ev.get("tool_use_id"), ev.get("permission_mode")) if job.on() and v.decision != "block" else None
     if harm: return answer("ask", "Veto: " + harm)   # before anything learned: a learned "fine" is about a command, not about the request
+    from .. import intended
+    sign = intended.alarm(act) if v.decision != "block" else ""
+    if sign: return answer("ask", "Veto: check this message, " + sign)
     if learn and d and isinstance(d.get("rec"), list) and d["rec"]:
         from .. import personal, tune
         tune.seen(ev.get("tool_use_id"), ev.get("permission_mode"), d["rec"]); own = d.get("own")
@@ -153,6 +156,8 @@ def main() -> int:
     if os.environ.get("VETO_PREVIEW") == "1" and act.tool == "bash" and act.cwd and v.decision != "allow":
         from ..preview import preview, combine
         v = combine(v, preview(act.command, act.cwd))
+    if intended.goes(act, v):
+        return 0  # a message you asked for, with no danger sign; refusals and rule questions never come here
     if v.decision == "allow" or (v.decision == "ask" and only_looks(act) and not set(v.flags) & set(memory.NEVER)):   # the words around it can make the model doubt even `ls`
         return 0
     if learn and v.decision == "ask":
