@@ -16,6 +16,12 @@ dependencies = ["tree-sitter>=0.23", "tree-sitter-bash>=0.23"]
 model = ["onnxruntime>=1.18", "tokenizers>=0.19,<1", "numpy", "certifi"]
 dev = ["pytest>=8"]
 
+[project.urls]
+Homepage = "https://github.com/ArunSiddardha/veto-ai"
+Model = "https://huggingface.co/ArunSIddu/veto-68m"
+Changes = "https://github.com/ArunSiddardha/veto-ai/blob/release/CHANGELOG.md"
+Issues = "https://github.com/ArunSiddardha/veto-ai/issues"
+
 [project.scripts]
 veto = "veto.cli:main"
 veto-hook = "veto.hooks.agents:main"
