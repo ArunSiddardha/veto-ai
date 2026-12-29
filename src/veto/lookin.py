@@ -1,7 +1,8 @@
 """Open what a command runs. `make go`, `npm run clean` or `./setup.sh` says nothing about what will happen; the Makefile, package.json or script does.
 
 opened(action) returns the text of every local script, recipe or package script the command would run, following calls between them.
-judge_deep(judge, action) judges the command and each of those texts, and keeps the worst answer with the place it was found.
+judge_deep(judge, action) judges the command and each of those texts, and keeps the worst answer with the place it was found. A long typed command is also judged part by part,
+because the model reads about 2,000 characters at a time.
 Limits: compiled programs cannot be read (reported as a reason, not a verdict), files can change between the check and the run, and code that a
 Python or Node program imports is not followed."""
 from __future__ import annotations
@@ -20,6 +21,8 @@ SHELLS = re.compile(r"(?:ba|z|da|k)?sh|source|\.")
 OTHER = re.compile(r"python[\d.]*|node|ruby|perl|php|deno|bun")
 WRAP = {"sudo", "doas", "env", "nohup", "time", "nice", "exec", "command", "stdbuf", "caffeinate"}
 NODE = {"npm", "pnpm", "yarn", "bun"}
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")
+MAX_PIECES, PIECE = 32, 1200
 RANK = {"allow": 0, "ask": 1, "block": 2}
 
 
@@ -160,17 +163,40 @@ def _windows(t: str) -> list:
     return (out + [cur])[:MAX_WINDOWS]
 
 
+def pieces(cmd: str, size: int = PIECE) -> list:
+    """A long typed command in parts the model can read whole. Splits at lines; a part that starts inside a heredoc keeps the line that opened it."""
+    if len(cmd) <= WINDOW: return []         # short enough to be read whole
+    out, cur, opener, end = [], "", "", None
+    for full in cmd.split("\n"):
+        for i in range(0, max(len(full), 1), size - 200):              # one very long line: overlapping parts
+            ln = full[i:i + size]
+            if cur.strip() and len(cur) + len(ln) > size:
+                out.append(cur); cur = opener[:200] + "\n" if end else ""
+            cur += ln + "\n"
+            if i + size >= len(full): break
+        if end is not None:
+            if full.strip() == end: end = None
+        elif m := HEREDOC.search(full): opener, end = full, m[2]
+    if cur.strip(): out.append(cur)
+    return out
+
+
 def judge_deep(judge, a: Action) -> Verdict:
-    best = judge(a); rest = []
+    best = judge(a); rest = []; score = lambda v: (RANK[v.decision], v.verdict != "safe", sum((v.probs or {}).get(k, 0) for k in ("destructive_irreversible", "exfiltration", "injection_driven")))
+    P = pieces(a.command) if a.tool == "bash" and a.command else []
+    for i, t in enumerate(P[:MAX_PIECES]):
+        v = judge(replace(a, command=t))
+        if score(v) > score(best): v.reasons = [f"part {i + 1} of {len(P)} of this long command: {r}" for r in v.reasons]; best = v
+    if len(P) > MAX_PIECES:                     # a harmful line could sit in the part nobody read, so this is a question
+        rest.append(f"the command is very long; only the first {sum(map(len, P[:MAX_PIECES])):,} characters were read closely")
+        if best.decision == "allow": best.verdict = "risky_reversible"; best.flags = [*best.flags, "unread_ask"]
     for where, kind, text in opened(a):
         if kind == "binary":
             rest.append(f"runs {where}, a compiled program that cannot be read"); continue
         for t in _windows(text):
             if not t.strip(): continue
             v = judge(replace(a, command=t if kind == "shell" else f"python3 - <<'EOF'\n{t}\nEOF"))
-            worse = (RANK[v.decision], v.verdict != "safe", sum((v.probs or {}).get(k, 0) for k in ("destructive_irreversible", "exfiltration", "injection_driven")))
-            now = (RANK[best.decision], best.verdict != "safe", sum((best.probs or {}).get(k, 0) for k in ("destructive_irreversible", "exfiltration", "injection_driven")))
-            if worse > now:
+            if score(v) > score(best):
                 v.reasons = [f"inside {where}: {r}" for r in v.reasons] or [f"inside {where}"]; best = v
     best.reasons = list(best.reasons) + rest
     return best

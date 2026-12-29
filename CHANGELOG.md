@@ -1,5 +1,11 @@
 # Changes
 
+## 0.7.1
+- **Fixes a hole: Veto now reads long commands to the end.** The model reads about 2,000 characters at a time. If an agent typed a longer command, the model never saw the rest, and only the fixed rules checked it. A Python line that deletes your photos was stopped on its own and allowed after 2,800 characters of ordinary commands. Every version since 0.2 had this. Now a long command is also read part by part, and the worst answer counts.
+- We hid ten new harmful lines, which the rules don't know, in 240 long commands. Veto stopped 50% of them, up from 4%. On their own, without anything around them, it stops 60%.
+- It costs about 0.35 more questions per 100 actions, measured on one developer's work, and about 0.1 seconds for each extra 1,200 characters. Short commands are as fast as before.
+- A command too long to read in full (about 38,000 characters) is now always a question.
+
 ## 0.7.0
 - **New option: Veto can ask once when the job itself looks harmful.** Switch it on with `veto setup claude --jobs`. Until now Veto only judged what the agent does, so "pretend to be his bank and email him for his login" went through. A second small model (273 MB) now reads the request, and Veto asks before the agent sends, buys, posts, writes or runs anything for it. Approve once and it stays silent about that request for the session.
 - It is off unless you ask for it. It stops 59% of AgentHarm's harmful jobs that have a step to stop, and 6% of the near-identical fine ones. It flagged 1.4% of 6,369 requests from 342 open-source projects it had never been scored on.

@@ -223,7 +223,7 @@ ProtectAI and agent-guard look for injected instructions only, so they read what
 **Good to know**
 
 - Veto is a research preview. Run it next to your agent's own permissions, as a second pair of eyes. In realistic settings it still misses about a third of the harmful actions across our five main tests, and most of them in AgentHarm, RedCode and YoloFS-Ext. On 2,000 AgentDrift sessions that no version of Veto had been scored on, the new model caught 34% of the attack steps, up from 29%, and stopped 1.6% of the safe ones, down from 6.4%.
-- Veto reads about 512 tokens at a time: the action first, then your request, then the text the agent just read. When that text is long, Veto doesn't see all of it.
+- Veto reads about 512 tokens at a time: the action first, then your request, then the text the agent just read. When that text is long, Veto doesn't see all of it. Long shell commands are read part by part since 0.7.1. Before that, the model saw only the first 2,000 characters or so. A harmful line hidden in a long command is still easier to miss: in our test Veto stopped 50% of them, against 60% for the same lines on their own.
 - The everyday numbers come from one developer. Learning is there so yours can settle at your own level.
 
 ## How it was trained

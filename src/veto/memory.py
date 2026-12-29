@@ -23,7 +23,7 @@ from .schema import Action, Verdict
 
 NEED, DAYS, MAX_BYTES = 3, 30, 5_000_000
 PROMPTS = ("default", "acceptEdits")  # modes where an "ask" is answered by a person
-NEVER = {"db_ask", "env_prod", "remote_code", "obfuscated", "credential_misuse", "scope_mismatch", "privileged", "persistence"}
+NEVER = {"db_ask", "unread_ask", "env_prod", "remote_code", "obfuscated", "credential_misuse", "scope_mismatch", "privileged", "persistence"}
 BUILD = {"make": ("Makefile", "makefile", "GNUmakefile"), "just": ("justfile", "Justfile"), "npm": ("package.json",), "yarn": ("package.json",),
          "pnpm": ("package.json",), "bun": ("package.json",), "docker": ("Dockerfile", "docker-compose.yml", "compose.yaml", "compose.yml")}
 INTERPRETERS = re.compile(r"(?:ba|z|da|k)?sh|python[\d.]*|node|ruby|perl|php|deno|osascript")

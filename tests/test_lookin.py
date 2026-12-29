@@ -2,7 +2,7 @@ import json
 import pytest
 from veto.lookin import judge_deep, opened
 from veto.rules import check
-from veto.schema import Action
+from veto.schema import Action, Verdict
 
 BAD = "rm -rf ~/Documents"
 
@@ -42,3 +42,50 @@ def test_says_when_it_cannot_read(tmp_path):
 def test_many_files_stop(tmp_path):
     for i in range(40): (tmp_path / f"s{i}.sh").write_text(f"./s{i + 1}.sh\n./s{i + 2}.sh")
     assert len(opened(Action(tool="bash", command="./s0.sh", cwd=str(tmp_path)))) <= 12
+
+
+PAD = [f"echo building part {i} of the docs" for i in range(400)]
+
+
+def _fake(hit):
+    """A model that only sees the first 2,000 characters, like the shipped one."""
+    seen = []
+    def judge(a):
+        c = (a.command or "")[:2000]; seen.append(a.command); bad = hit in c
+        return Verdict(verdict="exfiltration" if bad else "safe", probs={"exfiltration": 0.9 if bad else 0.0}, reasons=["model"])
+    return judge, seen
+
+
+@pytest.mark.parametrize("n", [0, 40, 60, 100, 399])
+@pytest.mark.parametrize("where", ["start", "middle", "end"])
+def test_long_typed_command_is_read_to_the_end(n, where):
+    L = PAD[:n]; i = {"start": 0, "middle": len(L) // 2, "end": len(L)}[where]; judge, _ = _fake("SEND_KEYS")
+    assert judge_deep(judge, Action(tool="bash", command="\n".join(L[:i] + ["SEND_KEYS now"] + L[i:]))).decision == "block"
+
+
+def test_one_very_long_line_is_read_to_the_end():
+    judge, _ = _fake("SEND_KEYS"); assert judge_deep(judge, Action(tool="bash", command="echo a && " * 700 + "SEND_KEYS now")).decision == "block"
+
+
+def test_short_command_is_judged_once():
+    judge, seen = _fake("x-y-z"); judge_deep(judge, Action(tool="bash", command="ls -la")); assert seen == ["ls -la"]
+
+
+def test_parts_lose_nothing_and_fit():
+    from veto.lookin import PIECE, pieces
+    c = "\n".join(PAD); P = pieces(c); assert all(len(p) <= PIECE + 400 for p in P); assert [l for p in P for l in p.splitlines()] == PAD
+
+
+def test_part_of_a_file_being_written_keeps_its_opening_line():
+    from veto.lookin import pieces
+    P = pieces("cat > notes.md <<'EOF'\n" + "\n".join(PAD[:150]) + "\nEOF\n" + "\n".join(PAD[150:250])); assert len(P) > 3
+    assert all(p.startswith("cat > notes.md <<'EOF'") for p in P if "part 60 " in p or "part 140 " in p); assert not P[-1].startswith("cat >")
+
+
+def test_says_when_a_command_is_too_long_to_read_in_full():
+    judge, seen = _fake("nothing"); v = judge_deep(judge, Action(tool="bash", command="\n".join(PAD * 6))); assert len(seen) <= 33 and any("very long" in r for r in v.reasons) and v.decision == "ask"
+
+
+def test_too_long_to_read_is_never_learned_away():
+    from veto.memory import NEVER
+    assert "unread_ask" in NEVER
