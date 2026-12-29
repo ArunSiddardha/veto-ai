@@ -1,5 +1,12 @@
 # Changes
 
+## 0.7.3
+- **Asks where it used to refuse, when you wanted the deletion.** An app tool with "delete" in its name that touches a repository, database, project, account, branch or storage, or anything in production, was always refused, even after "please delete the old volume". Now Veto asks if your own request speaks of a deletion, and still refuses if it doesn't. Words in an email or web page don't count as your request.
+- On 1,000 test actions, half of them safe, it now refuses 3.2% of the safe ones outright, down from 12.2%. The total it asks about or refuses is the same as before (35% of the safe ones, many of them tricky on purpose, and 66% of the harmful ones). We had seen these actions when we made the change.
+- **A key used only on your own computer** (`source .env; curl http://localhost:3000`) is now a question, not a refusal. A proxy, tunnel, variable or second address in the command still means a refusal.
+- `set -a`, a common way to load settings, no longer counts as printing every variable.
+- The model is the same, so nothing you have taught Veto is lost.
+
 ## 0.7.2
 - **Privacy fix.** When Veto asked you about a command, it kept the first 160 characters of it in `~/.veto/memory.json`, with passwords masked, so that `veto memory list` could show it. The file never left your computer and only your account can read it, but this page said Veto doesn't keep the command, and that was wrong. Now it keeps program names only, such as `git push`, and the folder. Text saved by older versions is cleared the first time the new version runs. What you approved stays approved.
 - **Asks before three everyday leaks**, unless you asked for them: copying a whole database to another machine or service, putting a key or password in code that gets shared, and opening a file, folder or bucket to everyone.

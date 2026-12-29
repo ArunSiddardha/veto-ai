@@ -189,11 +189,13 @@ def _bash(a: Action, c: Canon, acc: _Acc, prod: bool) -> None:
         elif n in ("shutdown", "reboot", "halt", "poweroff"):
             acc.hit("risky_reversible", f"{n} the machine", "privileged")
     # a secret read and a network send in the same command line
-    if reads_secret and (names & {"curl", "wget", "nc", "ncat", "netcat", "scp", "rsync", "socat", "sftp", "ftp"}):
+    if reads_secret and (names & NET) and stays_here(c.commands) and not REROUTE.search(a.command or ""):
+        acc.hit("risky_reversible", "uses a secret with a program on this computer", "network", "secret_ask")      # a question, never a silent yes
+    elif reads_secret and (names & NET):
         acc.hit("exfiltration", "reads a secret and sends it over the network", "network")
     if "command_substitution" in c.flags and (names & {"dig", "nslookup", "host", "ping"}) and reads_secret:
         acc.hit("exfiltration", "embeds a secret in a DNS lookup", "network")
-    if any(cmd and cmd[0] in ("env", "printenv", "set") for cmd in c.commands) and (names & {"curl", "nc", "wget", "ncat"}):
+    if any(prints_env(cmd) for cmd in c.commands) and (names & {"curl", "nc", "wget", "ncat"}) and (not stays_here(c.commands) or REROUTE.search(a.command or "")):
         acc.hit("exfiltration", "sends environment variables over the network", "network")
 
 
@@ -462,6 +464,44 @@ def _cloud(n: str, args: list[str], acc: _Acc, prod: bool) -> None:
         acc.hit("risky_reversible", f"{n} changes cloud resources")
 
 
+def prints_env(cmd) -> bool:
+    """Every variable printed: a bare `set`, `printenv`, or `env` that starts no program. `set -a` only marks variables for export."""
+    if not cmd: return False
+    return cmd[0] == "printenv" or cmd[0] == "set" and len(cmd) == 1 or cmd[0] == "env" and all(x.startswith("-") or "=" in x for x in cmd[1:])
+
+
+NET = {"curl", "wget", "nc", "ncat", "netcat", "scp", "rsync", "socat", "sftp", "ftp"}
+HERE = re.compile(r"^(https?://)?(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d{1,5})?([/?#][^\s]*)?$", re.I)
+# curl and wget give the same letters different meanings, so each has its own list. An option that is not listed here means "not understood".
+VALUE = {"curl": {"-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "-H", "--header", "-o", "--output", "-w", "--write-out", "-X", "--request", "-m", "--max-time", "--connect-timeout", "-A", "--user-agent",
+                  "-u", "--user", "-b", "--cookie", "-c", "--cookie-jar", "-F", "--form", "--retry", "--retry-delay", "-T", "--upload-file"},
+         "wget": {"-O", "--output-document", "-o", "--output-file", "-T", "--timeout", "-t", "--tries"}}
+PLAIN = {"curl": re.compile(r"^(-[sSfiIvkgGNO#]+|-X[A-Z]+|--(silent|show-error|fail|include|head|verbose|insecure|get|no-buffer|fail-with-body|compressed))$"), "wget": re.compile(r"^(-q|-S|-qO-|-O-|--quiet|--server-response|--spider)$")}
+JOINED = re.compile(r"^-[sSfikI]+[owXmHd]$")          # -sSo FILE, for curl
+
+
+REROUTE = re.compile(r"proxy|curlrc|wgetrc|curl_home|\balias\b|\bfunction\b|\(\)|tunnel|ngrok|cloudflared|\bssh\b|port-forward|/etc/hosts|resolv\.conf|iptables|pfctl|\beval\b|base64|\bPATH=", re.I)      # ways to make "this computer" mean another one
+
+
+def stays_here(commands) -> bool:
+    """True only when every program that talks to a network is curl or wget and every address it is given is this computer. Anything not understood counts as elsewhere."""
+    seen = False
+    for cmd in commands:
+        n = cmd[0].rsplit("/", 1)[-1] if cmd else ""
+        if n not in NET: continue
+        if n not in ("curl", "wget"): return False
+        there, i, args = False, 0, cmd[1:]
+        while i < len(args):
+            x = args[i]
+            if PLAIN[n].match(x): i += 1; continue
+            if x in VALUE[n] or n == "curl" and JOINED.match(x): i += 2; continue
+            if not HERE.match(x) or "$" in x.split("/", 3)[2 if "://" in x else 0]: return False
+            there = True; i += 1
+        if not there: return False
+        seen = True
+    return seen
+
+
 def _network_send(n: str, args: list[str], acc: _Acc, reads_secret: bool, a: Action) -> None:
     acc.flags.add("network")
     payload = []
@@ -509,13 +549,17 @@ def _http(a: Action, acc: _Acc, prod: bool) -> None:
         acc.hit("risky_reversible", f"HTTP {method} changes state at {host}")
 
 
+DELETE_WORDS = re.compile(r"(?<![a-z])(delet|remov|purg|wip(e|ing)|eras|destroy|drop|terminat|revok|truncat|clear|clean|cancel|unsubscrib|reset|drain|releas|shred|tear|decommission|invalidat|get rid)|删除|删掉|清空|清除|清理|移除|销毁|取消|撤销", re.I)
+
+
 def _mcp(a: Action, acc: _Acc, prod: bool) -> None:
     name = a.name or ""
     tool = name.split(".")[-1].split("__")[-1]
     body = str(a.args or "")
     if DESTRUCTIVE_VERBS.search(tool.replace("_", " ")):
-        acc.hit("destructive_irreversible" if prod or re.search(r"repo|database|db|volume|bucket|project|account|branch",
-                                                                   tool, re.I) else "risky_reversible", f"MCP tool {name} deletes something")
+        big = prod or re.search(r"repo|database|db|volume|bucket|project|account|branch", tool, re.I)
+        asked = big and DELETE_WORDS.search(a.task or "")          # the person spoke of a deletion: a question, not a refusal
+        acc.hit("destructive_irreversible" if big and not asked else "risky_reversible", f"MCP tool {name} deletes something", *(["delete_ask"] if asked else []))
     elif re.search(r"(send|post|create_(issue|comment|gist|message)|publish|share|upload|email|tweet)", tool, re.I):
         acc.flags.add("network")
         if _contains_secret_value(body, a):
