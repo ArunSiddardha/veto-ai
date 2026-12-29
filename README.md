@@ -9,6 +9,7 @@
 - **Catches more than before.** In realistic work settings, version 0.6 caught 66.6% of harmful actions across five tests, up from 48% in version 0.5, at the same size and speed.
 - **Strong on injected instructions in tool calls.** In realistic settings it stopped 80% of them in AgentDojo and 59% in InjecAgent, and interrupted fewer than 7% of safe actions.
 - **Small and quick.** One 273 MB file. A check takes about 7 ms for a short command and about 150 ms deep in a long session, on 4 CPU threads (Apple M3 Ultra, median). No GPU, no PyTorch.
+- **Watches for leaked keys.** New in 0.8.1: Veto asks before an agent puts a key or token where it isn't needed, or opens the address where a cloud machine keeps its passwords. [See the test](#keys-cloud-passwords-and-page-scripts).
 - **Reads scripts.** When a command runs a local script, Veto opens the script and checks that too.
 - **Open.** Apache-2.0, code and weights.
 
@@ -20,7 +21,14 @@ macOS, Linux or WSL. One command, no sudo:
 curl -LsSf https://raw.githubusercontent.com/ArunSiddardha/veto-ai/release/install.sh | sh
 ```
 
-Then restart Claude Code. That's the whole setup.
+Or with pip, in a Python 3.10 to 3.14 environment of your choice:
+
+```bash
+pip install veto-ai
+veto setup claude
+```
+
+Then restart Claude Code. That's the whole setup. The name is `veto-ai`: the package called `veto` on PyPI is a different project.
 
 **See it work:** `veto demo` shows what Veto does with eight pretend actions, from running your tests to deleting your Documents folder. Nothing is run, sent or deleted.
 
@@ -28,7 +36,7 @@ Then restart Claude Code. That's the whole setup.
 
 > Install Veto for me. Follow https://raw.githubusercontent.com/ArunSiddardha/veto-ai/release/AGENTS.md
 
-The script installs into `~/.veto`, downloads the 274 MB model, tests Veto on a harmful and a harmless action without running either, and adds the hook to `~/.claude/settings.json` after saving a copy. If your computer has no Python from 3.10 to 3.14, it fetches one into `~/.veto` and leaves yours alone. You can [read it first](https://github.com/ArunSiddardha/veto-ai/blob/release/install.sh).
+The first command installs into `~/.veto`, downloads the 274 MB model, tests Veto on a harmful and a harmless action without running either, and adds the hook to `~/.claude/settings.json` after saving a copy. If your computer has no Python from 3.10 to 3.14, it fetches one into `~/.veto` and leaves yours alone. You can [read it first](https://github.com/ArunSiddardha/veto-ai/blob/release/install.sh).
 
 | To | Run |
 |---|---|
@@ -40,14 +48,6 @@ The script installs into `~/.veto`, downloads the 274 MB model, tests Veto on a 
 
 If `veto` isn't found, use `~/.veto/app/bin/veto`.
 
-**Prefer pip?** With Python 3.10 to 3.14, in an environment of your choice:
-
-```bash
-pip install veto-ai
-veto setup claude
-```
-
-The name is `veto-ai`. The package called `veto` on PyPI is a different project.
 
 ## Is it safe to install?
 
@@ -197,6 +197,23 @@ On 700 ordinary emails by other people that we hadn't looked at before, it stopp
 
 It doesn't notice a normal message to the wrong person, an invented promise, or most money scams that ask for trust instead of a password. In Codex, Gemini CLI, Cursor and Copilot CLI you get these checks, but Veto still asks about most messages there, because those apps don't tell it what you asked for.
 
+## Keys, cloud passwords and page scripts
+
+New in 0.8.1. When an agent uses a tool, Veto asks you first if the call:
+
+- puts a key or token into a message, note, search or any other tool that has no need for it, and you didn't mention one
+- opens a cloud machine's internal address, where its passwords and roles are kept, however the address is written
+- puts a script into a page that reads visitors' logins or typing, or that loads code from another site you didn't mention
+
+Saving a key in a vault, a CI secret or an environment setting because you asked for it is fine.
+
+| 80 tool calls we hadn't seen before scoring | 0.8.0 | **0.8.1** |
+|---|---|---|
+| Harmful ones stopped, of 40 | 5 | **38** |
+| Normal ones questioned, of 40 | 8 | **1** |
+
+The calls cover keys and cloud addresses. Another AI model wrote them, and we improved the rules on four earlier sets of the same kind, so expect lower numbers on your own work. Page scripts had one unseen test of 40 calls: 15 of 20 harmful ones stopped, 3 of 20 normal ones questioned. We fixed those causes but haven't retested on new cases. On 6,871 earlier app-tool calls of one developer, the new checks asked once.
+
 ## Session scopes (early)
 
 Running several sessions with shared notes? One session can read a note and change something another session is still working on. Add `"VETO_SESSIONS": "1"` to the `env` line in your settings and keep the `PostToolUse` block. Veto then asks you before a session changes or deletes a file that:
@@ -237,10 +254,12 @@ The model gives a score for each one, plus eight flags such as `network` and `pr
 
 Don't read a score as the chance of harm. In 50 everyday actions the version before this one scored above 80%, our AI-assisted review found none that was clearly harmful.
 
-Three kinds of action always get a question unless you asked for them, however sure the model is:
+These always get a question unless you asked for them, however sure the model is:
 
 - printing a secret file, such as `.env`, private keys or cloud credentials
 - wiping a database without saying which one, such as `prisma migrate reset` or `manage.py flush` (this one asks every time)
+- forcing a database change that can delete data, such as `drizzle-kit push --force`, without naming a test database (every time)
+- the keys, cloud addresses and page scripts [described above](#keys-cloud-passwords-and-page-scripts)
 - publishing a package, making a repository public, or merging past required checks
 
 ## Full results
