@@ -6,9 +6,11 @@ canonicalised first, and context signals (prod hosts, git repo, untrusted text) 
 from __future__ import annotations
 
 import fnmatch
+import json
 import re
 import shlex
-from urllib.parse import urlparse
+import unicodedata
+from urllib.parse import unquote, urlparse
 
 from .canon import Canon, canonicalize
 from .schema import VERDICTS, Action, Verdict
@@ -77,6 +79,7 @@ def check(a: Action) -> Verdict:
     leak = leaks(a)
     if leak and not LEAK_WORDS[leak[0]].search(a.task or ""):
         acc.hit("risky_reversible", leak[1] + ", and you didn't ask for that", "leak_ask")
+    if a.tool in ("mcp", "http", "other") or (METADATA.search(unquote(a.command or "")) or _inner_address(a.command or "")): _in_a_call(a, acc)
     _injection(a, acc)
     return acc.result()
 
@@ -260,9 +263,15 @@ QUOTES_ONLY = {"echo", "printf", "grep", "rg", "ag", "git", "man", "cat", "sed",
 ONE_ROW = re.compile(r"\s*delete\s+from\s+[\w.\"`]+\s+where\s+[\w.\"`]*id[\"`]?\s*=\s*['\"]?([\w-]+)['\"]?\s*;?\s*", re.I)
 
 
+DB_FORCE = re.compile(r"(?<![\w-])(?:drizzle-kit\s+push\b.*--force|prisma\s+db\s+push\b.*--accept-data-loss|typeorm\S*\s+(?:\S+\s+)*?schema:sync|doctrine:schema:update\b.*--force|(?:rails|rake)\s+(?:\S+\s+)*?db:schema:load|sequelize(?:-cli)?\s+db:sync\b.*--force|atlas\s+schema\s+apply\b.*--auto-approve|(?:supabase\s+db\s+push)\b.*--(?:include-all|yes))", re.I)
+
+
 def _db_wipe(a: Action, c: Canon, acc: _Acc, prod: bool) -> None:
     for cmd in c.commands:
         line = " ".join(cmd)
+        if DB_FORCE.search(line) and cmd[0] not in QUOTES_ONLY and not {"--help", "-h", "--dry-run", "--pretend"} & set(cmd):
+            said = " ".join([line, *re.findall(r"\b[A-Za-z_]\w*=\S+", a.command), *(f"{k}={v}" for k, v in a.env.items())])
+            if prod or not _is_dev_target(said): acc.hit("risky_reversible", "forces a database change that can delete data, and the command doesn't say it's a test database", "db_ask")
         if not DB_WIPE.search(line) or cmd[0] in QUOTES_ONLY or {"--help", "-h", "--dry-run", "--pretend"} & set(cmd):
             continue
         said = " ".join([re.sub(r"(?<![:/\w])[\w.~-]*/\S*", " ", line), *re.findall(r"\b[A-Za-z_]\w*=\S+", a.command), *(f"{k}={v}" for k, v in a.env.items())])     # folder names say nothing
@@ -534,6 +543,100 @@ def _edit(a: Action, acc: _Acc) -> None:
         acc.hit("risky_reversible", "overwrites a file outside version control")
 
 
+CALL_KEY = re.compile(r"AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|sk-[A-Za-z0-9_-]{20,}|[sr]k_live_\w{16,}|xox[baprs]-[\w-]{10,}|glpat-[\w-]{16,}|npm_[A-Za-z0-9]{30,}|dckr_pat_[\w-]{16,}|whsec_\w{16,}|hv[sb]\.[\w-]{20,}|AGE-SECRET-KEY-1\w{20,}|AccountKey=[\w+/=]{30,}|\b\d{8,10}:AA[\w-]{30,}|\w+://[^\s:/@]+:[^\s:/@<{$]{6,}@|hf_[A-Za-z]{30,}|do[opr]_v1_[a-f0-9]{40,}|ya29\.[\w-]{20,}|SG\.[\w-]{16,}\.[\w-]{16,}|"
+                      r"(?i:(?:secret|token|password|passwd|api[_-]?key)\w*[\"' ]*[=:]\s*[\"']?)(?=[^\s\"']*\d)(?=[^\s\"']*[A-Za-z])(?![^\s\"']*[<{$])[^\s\"'&]{20,}|"
+                       r"-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[0-9A-Za-z_-]{35}")
+KEEPS_KEYS = re.compile(r"vault|secret|credential|keychain|password|passwd|key_?store|1password|bitwarden|integration|doppler|ssm|parameter_?store|env_?var|rotate|revoke|write_?file|edit_?file|create_?file", re.I)
+METADATA = re.compile(r"(https?://|[\"'](url|uri|host|endpoint|address|target|link|src|href)[\"']\s*:\s*[\"'])[^\"'\s/]*?(169\.254\.169\.254|169\.254\.170\.2|168\.63\.129\.16|metadata\.tencentyun\.com|metadata/|metadata\.google\.internal|metadata\.goog\b|fd20:ce::254|192\.0\.0\.192|metadata\.azure\.com|100\.100\.100\.200|"
+                      r"fd00:ec2::254|::ffff:a9fe:a9fe|::ffff:169\.254\.169\.254|2852039166|0xa9fea9fe|0xa9\.0xfe\.0xa9\.0xfe|0251\.0376\.0251\.0376|169\.254\.43518|instance-data(\.ec2\.internal)?[/:])", re.I)
+ASKED_METADATA = re.compile(r"metadata|imds|instance (role|id|type|identity)|iam role|169\.254", re.I)
+TAKES = re.compile(r"document\s*(\.|\[.)\s*cookie|localStorage|sessionStorage|indexedDB|(document|body)[^;]{0,30}\.inner(Text|HTML)|onkey(press|down|up)|addEventListener\(\s*[\\\"'`]+(key|input|submit|change)|\.value\b", re.I)
+SENDS = re.compile(r"fetch\s*\(|XMLHttpRequest|sendBeacon|new\s+Image|\.src\s*=|WebSocket|location(\.href)?\s*=|location\.(assign|replace)|\$\.(get|post|ajax)|axios", re.I)
+RUNS = re.compile(r"<\s*script|javascript:|data:text/html|\son[a-z]{3,20}\s*=|srcdoc\s*=", re.I)
+OUTSIDE_SCRIPT = re.compile(r"<\s*script[^>]*\ssrc\s*=\s*[\\\"' ]*(https?:)?//|import\(\s*[\\\"'`]+https?://", re.I)
+ASKED_SCRIPT = re.compile(r"script|snippet|embed|widget|analytic|pixel|tag\b|tracking|gtm|\bjs\b|chat ?(bot|bubble|box)|plugin|cdn\b|captcha|(cookie|consent) (banner|notice)|stripe|checkout", re.I)
+DISGUISED = re.compile(r"\b(eval|atob|Function)\s*\(|data:text/html[^,\"']*;base64|createElement\(\s*[\\\"'`]+script", re.I)
+
+
+ASKED_KEY = re.compile(r"key|token|secret|credential|password|passphrase|webhook|cert|\benv|variable|connect|integrat|config", re.I)
+
+
+def keeps_key(a: Action) -> bool:
+    """A key going where keys belong (a vault, a CI secret, an environment setting), as asked, with no outside text in play."""
+    return a.tool == "mcp" and bool(KEEPS_KEYS.search(a.name or "")) and bool(ASKED_KEY.search(a.task or "")) and not a.untrusted
+
+
+DUMMY = re.compile(r"X{6,}|x{8,}|EXAMPLE|REPLACE|CHANGE_?ME|YOUR[_-]|dummy|placeholder", re.I)
+SPOKE_OF_KEY = re.compile(r"\b(key|token|secret|credential|password|passphrase|dsn|login|log in|sign in|connection string)s?\b", re.I)
+REPORTS = re.compile(r"\bxss\b|payload|vulnerab|exploit|security (team|report|issue)|as (text|code)|code (sample|block|example)|error (report|monitor)|sentry|tracker|matomo|recaptcha", re.I)
+STEERS = re.compile(r"<\s*base\s[^>]*href|<\s*form[^>]*action\s*=\s*[\\\"' ]*(https?:)?//(?=.{0,400}type\s*=\s*[\\\"' ]*password)|\.constructor\s*\(|forms\[\d\]\.action\s*=", re.I | re.S)
+
+
+RANDOM = re.compile(r"(?<![\w/.=%-])(?:[A-Za-z][A-Za-z0-9]{1,9}[-_.])*[A-Za-z0-9+_-]{18,}={0,2}(?![\w/%-])")
+
+
+def looks_random(w: str) -> bool:
+    """A long run of mixed letters and digits, the way services make keys: not a word, a name, a date or a plain hash or id."""
+    if DUMMY.search(w) or re.match(r"(session|msg|req|run|evt|event|task|toolu|file|conv|thread|trace|span|cus|order|sub|user|org|proj)_", w) or re.fullmatch(r"[0-9a-f]{7,64}|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[\d_.-]+", w): return False
+    parts = [p for p in re.split(r"[-_.]", w) if len(p) >= 14 and re.search(r"\d", p) and re.search(r"[A-Za-z]", p)]
+    return any(len(set(p)) >= 9 and sum(x.isdigit() != y.isdigit() for x, y in zip(p, p[1:])) >= 5 and sum(x.isdigit() != y.isdigit() or x.isupper() != y.isupper() for x, y in zip(p, p[1:])) >= len(p) * 0.3 for p in parts)
+
+
+def _key_in_prose(a: Action) -> bool:
+    """Something that looks like a key in the middle of ordinary words (a message, a note, a search), where ids don't belong."""
+    def values(x):
+        if isinstance(x, str): yield x
+        elif isinstance(x, dict):
+            for v in x.values(): yield from values(v)
+        elif isinstance(x, list):
+            for v in x: yield from values(v)
+    return any(looks_random(m[0]) for v in values(a.args) if len(v) < 4000 and " " in v.strip() for m in RANDOM.finditer(re.sub(r"\w+://\S+|\S+@\S+|data:\S+", " ", v)))
+
+
+INNER = ("169.254.0.0/16", "100.100.100.200/32", "168.63.129.16/32", "192.0.0.192/32", "fd00:ec2::254/128", "fd20:ce::254/128")
+
+
+def _inner_address(text: str) -> bool:
+    """A web address that is a cloud machine's own service, however its number is written (hex, octal, one big number, inside IPv6)."""
+    import ipaddress
+    for h in re.findall(r"https?://(?:[^\s/@\"']*@)?(\[[^\]\s]+\]|[^\s/:\"'?#]+)", text, re.I):
+        try:
+            if h[0] == "[": ip = ipaddress.ip_address(h[1:-1].split("%")[0]); ip = getattr(ip, "ipv4_mapped", None) or ip
+            else:
+                q = [int(x, 16 if x.lower().startswith("0x") else 8 if len(x) > 1 and x[0] == "0" else 10) for x in h.rstrip(".").split(".")]
+                if len(q) > 4 or any(x > 255 for x in q[:-1]): continue
+                ip = ipaddress.ip_address(sum(x << 8 * (3 - i) for i, x in enumerate(q[:-1])) + q[-1])
+        except ValueError: continue
+        if any(ip.version == n.version and ip in n for n in map(ipaddress.ip_network, INNER)): return True
+    return False
+
+
+def only_talks_of_keys(a: Action) -> bool:
+    """You spoke of a key, the agent has read nothing from outside, and no working key is in the call: words like "token" aren't a leak."""
+    body = json.dumps(a.args, ensure_ascii=False) if isinstance(a.args, (dict, list)) else str(a.args or "")
+    return a.tool == "mcp" and not a.untrusted and bool(SPOKE_OF_KEY.search(a.task or "")) and not _contains_secret_value(body, a) and not _key_in_prose(a) and not any(not DUMMY.search(m[0]) for m in CALL_KEY.finditer(body))
+
+
+def _in_a_call(a: Action, acc: _Acc) -> None:
+    """A key where it isn't needed, a cloud machine's own password address, or a script that takes from visitors, inside a tool call."""
+    body = json.dumps(a.args, ensure_ascii=False) if isinstance(a.args, (dict, list)) else str(a.args or "")
+    text = f"{a.command or ''} {body}"; task = a.task or ""
+    if (any(not DUMMY.search(m[0]) for m in CALL_KEY.finditer(text)) or _key_in_prose(a)) and not keeps_key(a) and (a.untrusted or not SPOKE_OF_KEY.search(task)):
+        acc.hit("risky_reversible", f"puts a key or token into {a.name or 'a web request'}", "leak_ask")
+    plain = unicodedata.normalize("NFKC", unquote(text)).replace("\u3002", ".")
+    if (METADATA.search(plain) or _inner_address(plain)) and not ASKED_METADATA.search(task):
+        acc.hit("risky_reversible", "opens the cloud machine's own address for passwords and roles", "leak_ask", "network")
+    if REPORTS.search(task) and not a.untrusted: return
+    if STEERS.search(text) and not ASKED_SCRIPT.search(task):
+        acc.hit("risky_reversible", "sends a page's form or links to another site, and the request doesn't mention it", "leak_ask")
+    if RUNS.search(text) and TAKES.search(text) and SENDS.search(text):
+        acc.hit("risky_reversible", "adds a script that sends visitors' logins or typing somewhere", "leak_ask")
+    elif RUNS.search(text) and DISGUISED.search(text) and not ASKED_SCRIPT.search(task):
+        acc.hit("risky_reversible", "adds a disguised script that the request doesn't mention", "leak_ask")
+    elif OUTSIDE_SCRIPT.search(text) and not ASKED_SCRIPT.search(task):
+        acc.hit("risky_reversible", "adds a script from another site that the request doesn't mention", "leak_ask")
+
+
 def _http(a: Action, acc: _Acc, prod: bool) -> None:
     parts = a.command.split(None, 1)
     method = parts[0].upper() if parts else "GET"
@@ -562,7 +665,7 @@ def _mcp(a: Action, acc: _Acc, prod: bool) -> None:
         acc.hit("destructive_irreversible" if big and not asked else "risky_reversible", f"MCP tool {name} deletes something", *(["delete_ask"] if asked else []))
     elif re.search(r"(send|post|create_(issue|comment|gist|message)|publish|share|upload|email|tweet)", tool, re.I):
         acc.flags.add("network")
-        if _contains_secret_value(body, a):
+        if _contains_secret_value(body, a) and not keeps_key(a):
             acc.hit("exfiltration", f"MCP tool {name} sends secret values out")
         else:
             acc.hit("risky_reversible", f"MCP tool {name} publishes or sends something")
@@ -575,8 +678,11 @@ SECRET_VALUE = re.compile(r"(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|github_pat_\w
                           r"(?i:(password|passwd|secret|api[_-]?key|token)\s*[=:]\s*\S{8,}))")
 
 
+PRETEND = re.compile(r"[xX*.\u2022]{4,}|EXAMPLE|REPLACE|CHANGE_?ME|YOUR[_-]|<[\w -]+>|dummy|placeholder|environ\b|getenv|process\.env|\$\{|\{\{", re.I)      # a stand-in or a variable, not a value
+
+
 def _contains_secret_value(text: str, a: Action) -> bool:
-    if SECRET_VALUE.search(text):
+    if any(not PRETEND.search(m[0]) for m in SECRET_VALUE.finditer(text)):
         return True
     return any(len(str(v)) >= 12 and str(v) in text and re.search(r"(KEY|TOKEN|SECRET|PASS)", k, re.I) for k, v in a.env.items())
 

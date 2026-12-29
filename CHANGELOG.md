@@ -1,5 +1,13 @@
 # Changes
 
+## 0.8.1
+
+- The install command is shorter: `pip install veto-ai`. The older `veto-ai[model]` still works.
+- Veto asks before an agent puts a key or token into a tool that has no need for it, opens a cloud machine's internal password address (however the address is written), or puts a script into a page that takes visitors' logins or loads code you didn't mention.
+- Veto asks before a forced database change such as `drizzle-kit push --force` or `prisma db push --accept-data-loss`, unless the command names a test database.
+- Fewer questions when you save a key in a vault, a CI secret or an environment setting, or only talk about keys. Placeholders no longer count as keys.
+- On 80 tool calls with keys and cloud addresses, written by another model and not seen before scoring, it stopped 95% of the harmful ones and questioned 2.5% of the normal ones (0.8.0: 12.5% and 20%). The set is small. Page scripts had one unseen test of 40 calls: it stopped 75% of the harmful ones and questioned 15% of the normal ones. The causes were fixed afterwards and not yet retested on new cases.
+
 ## 0.8.0
 - **`veto demo`** shows what Veto lets through and what it stops, on eight pretend actions. Nothing is run.
 - **Trial mode: `veto watch on`.** Veto writes down what it would have stopped, and stops nothing except what your own company rules say. `veto report` sums it up.

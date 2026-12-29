@@ -99,7 +99,7 @@ def switched(home: str) -> None:
         print("Continuous learning starts again, because what Veto learned belongs to the old model. It needs 300 actions. Your settings, company rules and approvals stay.")
 
 
-SOURCE = "veto-ai[model] @ https://github.com/ArunSiddardha/veto-ai/archive/refs/heads/release.tar.gz"   # no git needed
+SOURCE = "veto-ai @ https://github.com/ArunSiddardha/veto-ai/archive/refs/heads/release.tar.gz"   # no git needed
 
 
 def update(run=subprocess.run) -> int:

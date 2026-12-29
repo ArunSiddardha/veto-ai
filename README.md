@@ -43,7 +43,7 @@ If `veto` isn't found, use `~/.veto/app/bin/veto`.
 **Prefer pip?** With Python 3.10 to 3.14, in an environment of your choice:
 
 ```bash
-pip install "veto-ai[model]"
+pip install veto-ai
 veto setup claude
 ```
 

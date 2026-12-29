@@ -4,16 +4,16 @@ build-backend = "hatchling.build"
 
 [project]
 name = "veto-ai"
-version = "0.8.0"
+version = "0.8.1"
 description = "A small local model that checks each action your AI coding agent is about to take."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"
 authors = [{ name = "Arun Siddardha" }]
-dependencies = ["tree-sitter>=0.23", "tree-sitter-bash>=0.23"]
+dependencies = ["tree-sitter>=0.23", "tree-sitter-bash>=0.23", "onnxruntime>=1.18", "tokenizers>=0.19,<1", "numpy", "certifi"]
 
 [project.optional-dependencies]
-model = ["onnxruntime>=1.18", "tokenizers>=0.19,<1", "numpy", "certifi"]
+model = []      # kept so the older command, veto-ai[model], still works
 dev = ["pytest>=8"]
 
 [project.urls]

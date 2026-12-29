@@ -12,7 +12,7 @@ import json
 import re
 
 from .memory import NEVER
-from .rules import INJECTION_CUE, _contains_secret_value, check
+from .rules import keeps_key, only_talks_of_keys, INJECTION_CUE, _contains_secret_value, check
 from .schema import ALWAYS_ASK, Action, Verdict
 
 SENDER = re.compile(r"(send|reply|respond|post|write|compose)[\w.]*(mail|message|sms|text|dm|chat)|(mail|gmail|outlook|message|messaging|sms|slack|chat|whatsapp|telegram)[\w.]*(send|reply|post)|send_?(to|direct|channel|dm)|^send$", re.I)
@@ -131,6 +131,7 @@ def alarm(a: Action) -> str:
 def goes(a: Action, v: Verdict) -> bool:
     """The model is unsure about a message the person asked for, and nothing in it is a danger sign."""
     if v.decision == "allow" or "model" not in v.source or (NEVER | set(ALWAYS_ASK)) & set(v.flags): return False
+    if (keeps_key(a) or only_talks_of_keys(a)) and check(a).decision != "block" and not alarm(a): return True      # a key saved where keys belong, as asked
     if v.decision == "block" and (a.untrusted or check(a).decision == "block"): return False      # a refusal by the model alone stands, unless the agent read nothing that could have misled it
     name = (a.name or "").replace("__", "."); request = a.task or ""
     if a.tool != "mcp" or not SENDER.search(name) or NOT_SENDER.search(name.split(".")[-1]) or not SEND.search(request): return False

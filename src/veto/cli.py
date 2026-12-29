@@ -50,7 +50,7 @@ def main(argv=None) -> int:
         from .server import main as serve
         try: return serve(a.idle * 3600) or 0
         except (ImportError, FileNotFoundError) as e:
-            print(f"Can't load the model ({e}). Install veto-ai[model] and run `veto download`.", file=sys.stderr); return 1
+            print(f"Can't load the model ({e}). Run `pip install --upgrade veto-ai`, then `veto download`.", file=sys.stderr); return 1
     if a.cmd == "demo":
         from .demo import run
         return run()
