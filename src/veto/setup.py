@@ -89,7 +89,7 @@ def write(path: str, cfg: dict):
 def try_hook(cmd: str) -> list:
     """Send the hook a harmful and a harmless action, the way Claude Code would. Nothing is run. Returns what went wrong."""
     wrong = []
-    env = {k: v for k, v in os.environ.items() if k not in ("VETO_LEARN", "VETO_SESSIONS", "VETO_JOB")}
+    env = {k: v for k, v in os.environ.items() if k not in ("VETO_LEARN", "VETO_SESSIONS", "VETO_JOB")}; env["VETO_WATCH"] = "0"
     for command, want in TRY:
         ev = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": os.path.expanduser("~")}
         try: r = subprocess.run(cmd, shell=True, input=json.dumps(ev), capture_output=True, text=True, timeout=60, env=env)
@@ -109,6 +109,8 @@ def claude(learn: bool = True, show: bool = False, jobs: bool = False) -> int:
     path = settings_path()
     try: cmd = hook_command(); cfg = read(path)
     except (OSError, ValueError) as e: print(f"Nothing was changed: {e}. Fix that, then run this again.", file=sys.stderr); return 1
+    from .team import managed
+    if managed() and not show: print(f"Your company already switches Veto on for this computer, in {managed()[0][0]}. Nothing to do here. `veto doctor` checks it."); return 0
     new = added(cfg, cmd, learn, jobs); jobs = (new.get("env") or {}).get("VETO_JOB") == "1"
     if show:
         print(f"This is what `veto setup claude` would make sure is in {path}:\n"); print(json.dumps(added({}, cmd, learn, jobs), indent=2)); return 0
@@ -132,7 +134,7 @@ def claude(learn: bool = True, show: bool = False, jobs: bool = False) -> int:
     if new == cfg: print(f"3/3  Veto was already in {path}")
     else:
         copy = write(path, new); print(f"3/3  Added Veto to {path}" + (f"\n     Your old settings are saved in {copy}" if copy else ""))
-    print("\nRestart Claude Code to switch it on. `veto doctor` checks it at any time.")
+    print("\nRestart Claude Code to switch it on. `veto doctor` checks it at any time.\nTo see it work on eight pretend actions, run `veto demo`.")
     if jobs: print("Request check is on: Veto asks once when a job itself looks harmful.")
     if learn: print("Learning is on: after 300 of your actions, Veto asks less about the work you usually do.")
     return 0
@@ -160,7 +162,10 @@ def doctor() -> int:
     if model_ready(): line(start(wait=20), "the model is running", "the model doesn't start: run `veto serve` to see why")
     try: cfg = read(settings_path()); cmds = [h["command"] for g in (cfg.get("hooks") or {}).get("PreToolUse", []) for h in g.get("hooks", []) if ours(h)]
     except (OSError, ValueError) as e: line(False, "", str(e)); return 1
-    line(bool(cmds), f"Claude Code's settings have the hook ({settings_path()})", "Claude Code doesn't use Veto yet: run `veto setup claude`")
+    from . import team, watch
+    central = team.managed()
+    if central: cmds = cmds or [hook_command()]; cfg = {**cfg, "env": {**(cfg.get("env") or {}), **(central[0][1].get("env") or {})}}
+    line(bool(cmds), f"your company's settings switch Veto on ({central[0][0]})" if central else f"Claude Code's settings have the hook ({settings_path()})", "Claude Code doesn't use Veto yet: run `veto setup claude`")
     if cfg.get("disableAllHooks"): line(False, "", "Claude Code's settings turn every hook off (disableAllHooks)")
     if cmds:
         wrong = try_hook(cmds[0]); line(not wrong, "the hook blocks a harmful action and lets a harmless one through", "the hook doesn't answer as it should: " + "; ".join(wrong))
@@ -168,5 +173,6 @@ def doctor() -> int:
             from . import job
             line(job.ready(), "the request check is on and its model is downloaded", "the request check is on but has no model: run `veto download --jobs`")
         print(f"      learning is {'on' if (cfg.get('env') or {}).get('VETO_LEARN') == '1' else 'off'}")
+    if watch.on(): print("      TRIAL MODE is on: Veto writes down what it would have stopped and stops nothing. " + ("Your administrator decides this." if watch.by_admin("watch") else "To be protected, run `veto watch off`."))
     print("\nVeto is working. If you have just set it up, restart Claude Code." if not bad else "\nVeto isn't fully working yet.")
     return 1 if bad else 0

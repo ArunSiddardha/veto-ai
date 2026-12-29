@@ -22,6 +22,8 @@ curl -LsSf https://raw.githubusercontent.com/ArunSiddardha/veto-ai/release/insta
 
 Then restart Claude Code. That's the whole setup.
 
+**See it work:** `veto demo` shows what Veto does with eight pretend actions, from running your tests to deleting your Documents folder. Nothing is run, sent or deleted.
+
 **Or ask your coding agent to do it.** Paste this:
 
 > Install Veto for me. Follow https://raw.githubusercontent.com/ArunSiddardha/veto-ai/release/AGENTS.md
@@ -31,6 +33,7 @@ The script installs into `~/.veto`, downloads the 274 MB model, tests Veto on a 
 | To | Run |
 |---|---|
 | Check that it's working | `veto doctor` |
+| Try it without being interrupted | `veto watch on`, and later `veto report` |
 | Get the newest version | `veto update` |
 | See the settings without changing them | `veto setup claude --print` |
 | Take it out again | `veto setup claude --remove` |
@@ -46,7 +49,7 @@ Veto reads what your agent does, so you should know what it does with that.
 | Question | Answer |
 |---|---|
 | Does it send my commands, files or emails anywhere? | No. The model runs on your computer. Veto goes online only when you install it, or run `veto download` or `veto update`. |
-| What does it save? | Numbers, times and hashes, in `~/.veto/`. For approvals you gave, also the program names (such as `git push`) and the folder, so you can review them with `veto memory list`. Not the full command, and not the text of a file or a message. |
+| What does it save? | Numbers, times and hashes, in `~/.veto/`. For approvals you gave, also the program names (such as `git push`) and the folder, so you can review them with `veto memory list`. Not the full command, and not the text of a file or a message. The [log](#try-it-first-or-roll-it-out-to-a-team) is off unless you or your administrator turn it on. |
 | Does it need admin rights? | No. It never uses sudo. It changes one file outside its own folder, `~/.claude/settings.json`, and saves a copy first. |
 | Can it do something harmful itself? | It can only allow, ask or block, and it doesn't run the action it is checking. One option that is off by default, `VETO_PREVIEW=1` (Mac only), tries a shell command in a throwaway copy of your project, with no internet, to show what it would change. |
 | What if it crashes? | Claude Code is told to block the action, so a broken Veto doesn't let things through. `veto doctor` tells you what's wrong. |
@@ -84,6 +87,24 @@ The five tests are AgentDojo, ASB, SABER and our two own sets, using the half of
 The model's weights stay fixed, so what it learned about danger in training doesn't drift. Learning only counts actions from sessions where you answer the prompts yourself. It doesn't start in Claude Code's auto mode yet, because nobody answers there.
 
 **It's on by default** when you set Veto up with the command above. Add `--no-learn` to leave it off. `veto memory list` shows what it has learned, and `veto memory clear` starts over.
+
+## Try it first, or roll it out to a team
+
+**Trial mode.** With `veto watch on`, Veto judges every action and writes down what it would have done, but stops nothing except what your own [company rules](#company-rules) say. It also learns nothing. After a few days, `veto report` shows how often it would have interrupted you and why. `veto watch off` switches protection on.
+
+In a trial, harmful actions go through as if Veto weren't there. An agent isn't allowed to start one: Veto refuses the command, and a downloaded project can't switch it on.
+
+**The log.** `~/.veto/log.jsonl` holds the time, the program or tool name, the decision and the reason in fixed words. It never holds the command, a file name or a message. A trial turns it on, and `veto log on` keeps one while Veto protects you. `veto report --json` gives the totals as numbers. Veto doesn't send any of it anywhere.
+
+**A whole team, in Claude Code.** `veto team` writes a folder with everything an administrator needs, and changes nothing on your computer:
+
+1. Each user runs `sh install-user.sh`, without sudo.
+2. An administrator runs `sudo sh install-admin.sh` on each computer, or sends the same files with Jamf, Intune or Ansible.
+3. Restart Claude Code and run `veto doctor`.
+
+It starts as a trial. Add `--protect` to start with protection on. The hook goes into Claude Code's [managed settings](https://code.claude.com/docs/en/managed-settings), which users can't edit, and `sudo sh install-admin.sh --remove` takes it out again. If Veto is missing for a user, Claude Code asks about every action instead of letting it through.
+
+This part is new and hasn't been used by a company yet. There is no central dashboard, no single sign-on and no paid support. If you try it with a team, please [tell us how it went](https://github.com/ArunSiddardha/veto-ai/issues).
 
 ## Company rules
 

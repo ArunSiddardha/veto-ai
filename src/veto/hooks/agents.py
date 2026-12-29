@@ -51,7 +51,7 @@ def events(agent: str, ev: dict) -> list:
     elif name.startswith("mcp__"): pairs = [(name, a)]
     elif name.startswith("mcp_"): pairs = [("mcp__" + name[4:].replace("_", "__", 1), a)]  # Gemini: mcp_<server>_<tool>
     else: pairs = []
-    return [{"hook_event_name": "PreToolUse", "tool_name": n, "tool_input": i, "cwd": cwd} for n, i in pairs]
+    return [{"hook_event_name": "PreToolUse", "tool_name": n, "tool_input": i, "cwd": cwd, "veto_agent": agent} for n, i in pairs]
 
 
 def judge(evs: list) -> tuple:

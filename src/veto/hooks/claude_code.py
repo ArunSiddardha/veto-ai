@@ -114,6 +114,20 @@ def main() -> int:
         ev = json.load(sys.stdin)
     except Exception:
         return 0  # never break the agent on a malformed event
+    from .. import watch
+    watching = watch.on(); act = None if ev.get("hook_event_name") == "PostToolUse" else to_action(ev)
+    said = decide(ev, act, watching)
+    if act is not None and act.tool != "other" and (ev.get("session_id") or ev.get("veto_agent")) and watch.logs():      # `veto doctor` tries the hook without a session, and isn't logged
+        d, why = (said[0], said[2]) if said else ("allow", ""); watch.record(act, "block" if d == "deny" else d, why, ev.get("veto_agent") or "claude", watching)
+    if not said or (watching and said[2] not in HARD and not said[2].startswith("company rule")): return 0
+    return answer(said[0], said[1])
+
+
+HARD = ("touches Veto's own files",)   # still refused in trial mode
+
+
+def decide(ev: dict, act, watching: bool = False):
+    """None to stay silent, or (deny | ask, what the person reads, the reason in fixed words for the log)."""
     from .. import memory
     learn = memory.on()
     from .. import job, sessions
@@ -123,49 +137,48 @@ def main() -> int:
         if learn:
             from .. import personal, tune
             personal.ran(ev.get("tool_use_id"), ev.get("permission_mode")); memory.ran(ev.get("tool_use_id"), ev.get("permission_mode")); tune.ran(ev.get("tool_use_id"), ev.get("permission_mode"))
-        return 0
-    act = to_action(ev)
+        return None
     if act.tool == "other":
-        return 0
+        return None
     if (learn or job.on()) and memory.touches_memory(act):
-        return answer("deny", "Veto: this touches Veto's own memory, which only you can change from your terminal")
+        return "deny", "Veto: this touches Veto's own memory, which only you can change from your terminal", HARD[0]
     from .. import company
     own_rule = company.check(act)
     if own_rule and own_rule[0] == "block":
-        return answer("deny", "Veto: " + own_rule[1])
+        return "deny", "Veto: " + own_rule[1], "company rule"
     from ..server import ask
     from ..lookin import judge_deep
     from ..schema import Verdict
     d = ask(act, begin=True)
     v = Verdict(**{k: d[k] for k in ("verdict", "flags", "reasons", "source", "abstain") if k in d}) if d else (judge_deep(check, act) if os.environ.get("VETO_LOOK") != "0" else check(act))
     if own_rule and v.decision != "block":
-        return answer("ask", "Veto: " + own_rule[1])  # before anything learned gets a say
+        return "ask", "Veto: " + own_rule[1], "company rule"  # before anything learned gets a say
     other = sessions.check(act, ev.get("session_id"), ev.get("transcript_path")) if sessions.on() and v.decision != "block" else None
-    if other: return answer("ask", "Veto: " + other)
+    if other: return "ask", "Veto: " + other, "belongs to another session"
     harm = job.check(act, ev.get("session_id"), ev.get("tool_use_id"), ev.get("permission_mode")) if job.on() and v.decision != "block" else None
-    if harm: return answer("ask", "Veto: " + harm)   # before anything learned: a learned "fine" is about a command, not about the request
+    if harm: return "ask", "Veto: " + harm, "the job itself looks harmful"   # before anything learned: a learned "fine" is about a command, not about the request
     from .. import intended
     sign = intended.alarm(act) if v.decision != "block" else ""
-    if sign: return answer("ask", "Veto: check this message, " + sign)
+    if sign: return "ask", "Veto: check this message, " + sign, "message: " + sign
     if learn and d and isinstance(d.get("rec"), list) and d["rec"]:
         from .. import personal, tune
-        tune.seen(ev.get("tool_use_id"), ev.get("permission_mode"), d["rec"]); own = d.get("own")
-        personal.seen(ev.get("tool_use_id"), ev.get("permission_mode"), own)
+        own = d.get("own")
+        if not watching: tune.seen(ev.get("tool_use_id"), ev.get("permission_mode"), d["rec"]); personal.seen(ev.get("tool_use_id"), ev.get("permission_mode"), own)
         if v.decision == "ask" and (personal.relaxes(own, d["rec"], v.flags, memory.NEVER) if own else tune.relaxes(d["rec"], v.flags, memory.NEVER)):
-            return 0  # learned from your own work (tune alone when the model file is older than 0.2): the model's question is below the cut-off learned from your own work; blocks and rule questions never come here
+            return None  # learned from your own work (tune alone when the model file is older than 0.2): the model's question is below the cut-off learned from your own work; blocks and rule questions never come here
     if os.environ.get("VETO_PREVIEW") == "1" and act.tool == "bash" and act.cwd and v.decision != "allow":
         from ..preview import preview, combine
         v = combine(v, preview(act.command, act.cwd))
     if intended.goes(act, v):
-        return 0  # a message you asked for, with no danger sign; refusals and rule questions never come here
+        return None  # a message you asked for, with no danger sign; refusals and rule questions never come here
     if v.decision == "allow" or (v.decision == "ask" and only_looks(act) and not set(v.flags) & set(memory.NEVER)):   # the words around it can make the model doubt even `ls`
-        return 0
+        return None
     if learn and v.decision == "ask":
         if memory.remembered(act, v):
-            return 0  # you approved this exact action here before; Claude Code's own permissions still apply
-        memory.asked(act, v, ev.get("tool_use_id"), ev.get("permission_mode"))
+            return None  # you approved this exact action here before; Claude Code's own permissions still apply
+        if not watching: memory.asked(act, v, ev.get("tool_use_id"), ev.get("permission_mode"))
     reason = f"Veto: {v.verdict.replace('_', ' ')}" + (" - " + "; ".join(v.reasons[:3]) if v.reasons else "")
-    return answer("deny" if v.decision == "block" else "ask", reason)
+    return "deny" if v.decision == "block" else "ask", reason, v.verdict.replace("_", " ") + (f" ({', '.join(v.flags[:3])})" if v.flags else "")
 
 
 def answer(decision: str, reason: str) -> int:

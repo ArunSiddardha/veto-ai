@@ -1,5 +1,13 @@
 # Changes
 
+## 0.8.0
+- **`veto demo`** shows what Veto lets through and what it stops, on eight pretend actions. Nothing is run.
+- **Trial mode: `veto watch on`.** Veto writes down what it would have stopped, and stops nothing except what your own company rules say. `veto report` sums it up.
+- **An optional log** of decisions, without commands, file names or messages. Off unless you or your administrator turn it on.
+- **`veto team`** writes the files an administrator needs to switch Veto on for every computer through Claude Code's managed settings.
+- An agent can't start a trial, stop the log or change those managed settings. Veto refuses.
+- The model is the same, so nothing you have taught Veto is lost.
+
 ## 0.7.4
 - **Normal emails and chat messages now go without a question.** Up to 0.7.3, Veto asked about almost every message an agent sent. On 700 ordinary emails by other people, from the public Enron and SpamAssassin collections, it stopped 688. Now it stops 19 (2.7%). We hadn't looked at those 700 when we fixed the settings. The emails are old and in English, and we wrote the requests around them ourselves.
 - **It asks when a message looks unsafe**, even if the model sees nothing wrong: it asks for or gives away a password, code, card, bank or ID number; it pushes the reader to "confirm your account"; it shares someone's health, pay or legal trouble that you didn't mention; it attaches a sensitive file you didn't mention; it follows an order hidden in text the agent read; or you asked for a draft only. This caught 57 of 70 phishing emails that ask for passwords or account details.

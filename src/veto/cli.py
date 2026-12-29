@@ -38,6 +38,11 @@ def main(argv=None) -> int:
     st.add_argument("--no-learn", action="store_true", help="claude: leave learning off")
     st.add_argument("--jobs", action="store_true", help="claude: also ask once when the job itself looks harmful (fetches a second model, 273 MB)")
     st.add_argument("--remove", action="store_true", help="claude: take Veto out again (a person must confirm)")
+    sub.add_parser("demo", help="see what Veto lets through and what it stops, on eight pretend actions")
+    w = sub.add_parser("watch", help="trial mode: write down what Veto would have stopped, and stop nothing"); w.add_argument("state", choices=["on", "off", "status"], nargs="?", default="status")
+    lg = sub.add_parser("log", help="keep a log of decisions, without commands or messages"); lg.add_argument("state", choices=["on", "off", "status"], nargs="?", default="status")
+    rp = sub.add_parser("report", help="sum the log up"); rp.add_argument("--days", type=float, default=7); rp.add_argument("--json", action="store_true")
+    tm = sub.add_parser("team", help="write the files an administrator needs to switch Veto on for a team"); tm.add_argument("--out", default="veto-team"); tm.add_argument("--protect", action="store_true", help="start protecting at once, without a trial"); tm.add_argument("--no-learn", action="store_true")
     sub.add_parser("rules", help="show the company rules in force and any mistakes in the file")
     dl = sub.add_parser("download", help="fetch the model into ~/.veto/model"); dl.add_argument("--jobs", action="store_true", help="fetch the optional request model into ~/.veto/job")
     a = p.parse_args(argv)
@@ -46,6 +51,22 @@ def main(argv=None) -> int:
         try: return serve(a.idle * 3600) or 0
         except (ImportError, FileNotFoundError) as e:
             print(f"Can't load the model ({e}). Install veto-ai[model] and run `veto download`.", file=sys.stderr); return 1
+    if a.cmd == "demo":
+        from .demo import run
+        return run()
+    if a.cmd == "team":
+        from .team import write
+        return write(a.out, watch=not a.protect, learn=not a.no_learn)
+    if a.cmd == "report":
+        from .watch import report
+        return report(a.days, a.json)
+    if a.cmd in ("watch", "log"):
+        from . import watch
+        if a.state != "status":
+            if watch.by_admin(a.cmd): print(f"Your administrator decides this, in {watch.ADMIN}.", file=sys.stderr); return 1
+            watch.put(**{a.cmd: a.state == "on"})
+        if a.cmd == "watch": print("Trial mode is on. Veto stops nothing except what your own company rules say. See what it would have done with `veto report`." if watch.on() else "Trial mode is off. Veto protects you.")
+        print(f"The log is {'on: ' + watch.log_path() if watch.logs() else 'off'}."); return 0
     if a.cmd == "doctor":
         from .setup import doctor
         return doctor()
