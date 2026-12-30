@@ -50,3 +50,14 @@ def test_hook(repo, monkeypatch, capsys):
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout -- a.py"}, "cwd": str(repo), "permission_mode": mode}))); claude_code.main()
         o = json.loads(capsys.readouterr().out)["hookSpecificOutput"]; assert o["permissionDecision"] == want and "a.py" in o["permissionDecisionReason"]
     t = time.time(); [say(repo, "git checkout -- a.py") for _ in range(5)]; assert (time.time() - t) / 5 < 1
+
+def test_ignored_results_in_a_worktree(repo):
+    (repo / ".gitignore").write_text("runs/\nnode_modules/\n__pycache__/\n.env\n"); git(repo, "add", ".gitignore"); git(repo, "commit", "-qm", "ignore"); git(repo, "worktree", "add", "-q", "../wt", "-b", "wt"); w = repo.parent / "wt"
+    for c in ("git worktree remove ../wt", "git worktree remove --force ../wt"):
+        assert say(repo, c) == ""
+    for n in ("node_modules/x/i.js", "src/__pycache__/a.pyc"): (w / n).parent.mkdir(parents=True, exist_ok=True); (w / n).write_text("x")
+    assert say(repo, "git worktree remove ../wt") == ""
+    (w / "runs/a").mkdir(parents=True); assert say(repo, "git worktree remove ../wt") == ""          # empty folders are no loss
+    (w / "runs/a/model.pt").write_text("weights")
+    for c in ("git worktree remove ../wt", "git worktree remove --force ../wt", f"cd src && git worktree remove '{w}'"): assert "runs/" in say(repo, c), c
+    assert say(repo, "git worktree list") == "" and say(repo, "git worktree remove ../none") == ""

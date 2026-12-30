@@ -1,5 +1,9 @@
 # Changes
 
+## 0.9.1
+
+- **`git worktree remove` deletes ignored files without a word**, such as trained models in an ignored `runs/` folder. Veto now looks for them first, names them and asks. Folders that can be installed or built again, like `node_modules`, don't count. Found in a user's report ([claude-code #117682](https://github.com/anthropics/claude-code/issues/117682)).
+
 ## 0.9.0
 
 Built from public reports of coding agents doing damage. We collected 12,495 posts and comments, and used half of the incidents that quote a command to find what Veto missed.

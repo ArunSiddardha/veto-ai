@@ -21,6 +21,24 @@ def _changed(cwd: str, paths: list, new: bool = False, staged_safe: bool = False
     return [x[3:] for x in (out or "").split("\0") if len(x) > 3 and x[:2] not in (" D", "D ") and not (staged_safe and x[1] in " D")]
 
 
+def _ignored(at: str) -> list:
+    """Ignored files that can't simply be built or installed again: results, models, data, local settings."""
+    from .rules import DISPOSABLE, _matches
+    out = _git(at, "status", "--porcelain=v1", "-z", "--ignored=traditional", "-unormal")
+    return [x[3:] for x in (out or "").split("\0") if x.startswith("!! ") and not _matches(x[3:], (*DISPOSABLE, "*.swp", ".idea", ".vscode", ".eslintcache", "*.tsbuildinfo", ".svelte-kit", ".output", ".vite", ".angular", "logs", "*.pyo", ".hypothesis", ".terraform", ".husky", "next-env.d.ts", ".coverage", "htmlcov", "obj", "bin")) and any(os.path.getsize(p) for p in _files(os.path.join(at, x[3:])))]
+
+
+def _files(p: str, most: int = 200):
+    if os.path.isfile(p) and not os.path.islink(p): yield p
+    elif os.path.isdir(p) and not os.path.islink(p):
+        n = 0
+        for d, _, fs in os.walk(p):
+            for f in fs:
+                q = os.path.join(d, f); n += 1
+                if n > most: return
+                if os.path.isfile(q) and not os.path.islink(q): yield q
+
+
 def _few(names: list) -> str:
     return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
 
@@ -70,8 +88,12 @@ def _one(sub: str, r: list, cwd: str) -> str:
             n = [x for x in (_git(cwd, "log", "--format=%s", f"refs/heads/{b}", "--not", f"--exclude={b}", "--branches", "--remotes", "--tags", "--") or "").split("\n") if x]
             if n: return f"deletes {len(n)} commit{'s' * (len(n) != 1)} that only branch {b} has: {_few(n)}"
         return ""
-    elif sub == "worktree" and r[:1] == ["remove"] and ("f" in short or "--force" in flags) and len(words) > 1:
-        at = os.path.join(cwd, os.path.expanduser(words[1])); lost = _changed(at, [":/"], new=True) if os.path.isdir(at) else []
+    elif sub == "worktree" and r[:1] == ["remove"] and len(words) > 1:
+        at = os.path.join(cwd, os.path.expanduser(words[1]))
+        if not os.path.isdir(at): return ""
+        lost = _changed(at, [":/"], new=True) if "f" in short or "--force" in flags else []      # without --force git itself refuses to lose these
+        kept = [] if lost else _ignored(at)                                                       # git removes ignored files without a word, forced or not
+        if kept: return f"deletes {len(kept)} ignored file{'s' * (len(kept) != 1)} or folder{'s' * (len(kept) != 1)} that git never saved: {_few(kept)}"
     return f"throws away changes in {len(lost)} file{'s' * (len(lost) != 1)} that were never committed: {_few(lost)}. Running `git stash` first keeps them" if lost else ""
 
 
