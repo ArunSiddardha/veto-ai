@@ -10,11 +10,11 @@ records() and decide() are the exact functions the published operating-point num
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import time
 
+from . import plat
 from .model import THRESH
 from .rules import check
 from .schema import ALWAYS_ASK
@@ -63,10 +63,10 @@ def path() -> str:
 @contextlib.contextmanager
 def _store(write: bool):
     p = path(); os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
-    with open(p + ".lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with open(p + ".lock", "w", encoding="utf-8") as lock:
+        plat.lock(lock)
         try:
-            with open(p) as f: d = json.load(f)
+            with open(p, encoding="utf-8") as f: d = json.load(f)
             if not isinstance(d.get("ran"), list) or not isinstance(d.get("pending"), dict): raise ValueError
             if d.get("factory") != LO: raise ValueError       # learned with another model, whose scores mean something else: start again
             d["cut"] = min(HI, max(LO, float(d.get("cut", LO))))
@@ -75,7 +75,7 @@ def _store(write: bool):
         yield d
         if write:
             fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as f: json.dump(d, f)
+            with os.fdopen(fd, "w", encoding="utf-8") as f: json.dump(d, f)
             os.replace(p + ".tmp", p)
 
 

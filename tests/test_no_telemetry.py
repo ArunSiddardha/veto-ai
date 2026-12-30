@@ -5,7 +5,7 @@ import pytest
 
 def test_every_runtime_import_turns_telemetry_off_first():
     for f in pathlib.Path(__file__).resolve().parents[1].joinpath("src/veto").rglob("*.py"):
-        s = f.read_text()
+        s = f.read_text(encoding="utf-8")
         if "import onnxruntime" in s:
             off = s.find('os.environ["ORT_DISABLE_TELEMETRY"] = "1"')
             assert 0 <= off < s.find("import onnxruntime"), f

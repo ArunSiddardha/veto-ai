@@ -15,7 +15,7 @@ RM = {"command": "rm -rf ~/projects/client-acme"}
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setattr(watch, "ADMIN", str(tmp_path / "admin.json")); monkeypatch.setenv("VETO_RULES", str(tmp_path / "r.json"))
+    monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("USERPROFILE", str(tmp_path)); monkeypatch.setattr(watch, "ADMIN", str(tmp_path / "admin.json")); monkeypatch.setenv("VETO_RULES", str(tmp_path / "r.json"))
     for k in ("VETO_LEARN", "VETO_WATCH", "VETO_JOB", "VETO_SESSIONS"): monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr("veto.server.ask", lambda *a, **k: None); return tmp_path
 
@@ -64,7 +64,7 @@ def test_the_log_holds_no_private_text(home, monkeypatch, capsys):
     hook(monkeypatch, capsys, {"file_path": "/w/acme/salary.py", "content": secret}, "Write"); hook(monkeypatch, capsys, {"command": "./acme-salary.sh 'x"})
     raw = open(home / ".veto/log.jsonl").read(); assert len(log(home)) == 4
     for w in ("hunter2024", "ann@", "sk_live", "acme.example", "/w/", "https"): assert w not in raw, w
-    assert "curl" in log(home)[0]["what"] and log(home)[1]["what"] == "gmail.send_message" and oct(os.stat(home / ".veto/log.jsonl").st_mode)[-3:] == "600"
+    assert "curl" in log(home)[0]["what"] and log(home)[1]["what"] == "gmail.send_message" and (os.name == "nt" or oct(os.stat(home / ".veto/log.jsonl").st_mode)[-3:] == "600")
 
 
 def test_a_log_that_cannot_be_written_never_stops_the_agent(home, monkeypatch, capsys):
@@ -105,6 +105,7 @@ def test_team_files(home, tmp_path, capsys):
     b = home / ".veto/app/bin"; b.mkdir(parents=True); (b / "veto-hook").write_text("#!/bin/sh\necho got; cat\n"); (b / "veto-hook").chmod(0o755); assert go().stdout == 'got\n{"a": 1}'
 
 
+@pytest.mark.skipif(os.name == "nt", reason="a script for macOS and Linux")
 def test_admin_script(home, tmp_path, monkeypatch):
     out = tmp_path / "t"; team.write(str(out)); root = tmp_path / "root"; fake = tmp_path / "bin"; fake.mkdir(); (fake / "id").write_text("#!/bin/sh\necho 0\n"); (fake / "id").chmod(0o755); s = out / "install-admin.sh"
     s.write_text(s.read_text().replace("/Library/Application Support/ClaudeCode", f"{root}/mac app/ClaudeCode").replace("/etc/claude-code", f"{root}/mac app/ClaudeCode").replace("/etc/veto", f"{root}/etc/veto"))

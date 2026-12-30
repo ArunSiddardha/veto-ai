@@ -7,7 +7,7 @@ from veto.schema import Action
 
 @pytest.fixture
 def w(monkeypatch, tmp_path):
-    monkeypatch.setattr(sessions, "SCRATCH", sessions.re.compile(r"^/dev/|\.log$")); monkeypatch.setenv("HOME", str(tmp_path / "home")); monkeypatch.delenv("VETO_SESSION_HOURS", raising=False)
+    monkeypatch.setattr(sessions, "SCRATCH", sessions.re.compile(r"^/dev/|\.log$")); monkeypatch.setenv("HOME", str(tmp_path / "home")); monkeypatch.setenv("USERPROFILE", str(tmp_path / "home")); monkeypatch.delenv("VETO_SESSION_HOURS", raising=False)
     p = tmp_path / "home" / "shop"; (p / ".git").mkdir(parents=True); (p / "src").mkdir(); (p / "src" / "cart.py").write_text("x"); return p
 
 
@@ -46,7 +46,7 @@ def test_old_work_is_free_again(w): sessions.ran(edit(w), "A", now=1000.0); asse
 
 
 def test_no_paths_on_disk_and_broken_file_is_harmless(w):
-    sessions.ran(edit(w), "A"); t = open(sessions.path()).read(); assert "cart" not in t and "shop" not in t and os.stat(sessions.path()).st_mode & 0o77 == 0
+    sessions.ran(edit(w), "A"); t = open(sessions.path()).read(); assert "cart" not in t and "shop" not in t and (os.name == "nt" or os.stat(sessions.path()).st_mode & 0o77 == 0)
     open(sessions.path(), "w").write("nonsense"); assert sessions.check(edit(w), "B") is None; sessions.ran(edit(w), "A"); assert sessions.check(edit(w), "B")
 
 

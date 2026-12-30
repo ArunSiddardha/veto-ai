@@ -201,7 +201,7 @@ def preview(command: str, cwd: str, timeout: int = TIMEOUT_S) -> Preview:
         reach0 = _reachable(clone, list(refs0.values()) + [head0]) if in_repo else set()
         cmd = command.replace(cwd, clone)
         prof = os.path.join(base, "veto.sb")
-        with open(prof, "w") as f:
+        with open(prof, "w", encoding="utf-8") as f:
             f.write(_profile(clone))
         env = dict(os.environ, TMPDIR=os.path.join(base, "tmp"), GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="/usr/bin/false", SSH_ASKPASS="/usr/bin/false")
         try:

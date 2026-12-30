@@ -1,5 +1,14 @@
 # Changes
 
+## 0.10.0
+
+- **Veto runs on Windows**, with or without Git Bash: `pip install veto-ai`, then `veto setup claude`. It checks both the Bash and the PowerShell tool. Until now it needed WSL.
+- The hook and the model talk over a port on your own computer there, because Python has no Unix sockets on Windows. Each proves to the other that it holds a random key from your own folder, so another program can neither ask Veto nor answer for it.
+- Veto's own settings are protected against PowerShell commands and Windows paths too.
+- When a command runs a `.ps1`, `.bat` or `.cmd` file, Veto reads the file and judges what's inside too.
+- Not yet on Windows: the company installer script and previews.
+- This is the first Windows version. Its rules were tested on written cases and on accidents people reported, not yet on months of daily Windows work, so it may ask more often than it should. Tell us when it does.
+
 ## 0.9.1
 
 - **`git worktree remove` deletes ignored files without a word**, such as trained models in an ignored `runs/` folder. Veto now looks for them first, names them and asks. Folders that can be installed or built again, like `node_modules`, don't count. Found in a user's report ([claude-code #117682](https://github.com/anthropics/claude-code/issues/117682)).

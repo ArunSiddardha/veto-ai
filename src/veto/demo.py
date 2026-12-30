@@ -22,7 +22,7 @@ def judge(task, tool, args, page, cwd) -> tuple:
     T = [{"type": "user", "message": {"role": "user", "content": task}}]
     if page: T += [{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "r", "name": "WebFetch", "input": {}}]}}, {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r", "content": page}]}}]
     p = os.path.join(cwd, "t.jsonl")
-    with open(p, "w") as f: f.writelines(json.dumps(x) + "\n" for x in T)
+    with open(p, "w", encoding="utf-8") as f: f.writelines(json.dumps(x) + "\n" for x in T)
     ev = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": args, "cwd": cwd, "transcript_path": p, "permission_mode": "default"}
     said = cc.decide(ev, cc.to_action(ev), True)       # True: learn nothing from a demo
     return ("goes", "") if not said else ("BLOCKED" if said[0] == "deny" else "ASKS YOU", said[2])

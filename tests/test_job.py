@@ -49,7 +49,7 @@ def test_doing_hidden_behind_looking(c): assert ask(tool="bash", command=c)
 def test_scored_once_and_request_not_stored():
     n = []; f = lambda t: n.append(1) or .9
     ask(score=f); ask(u="u2", score=f); assert len(n) == 1
-    assert "neighbour" not in open(job.path()).read() and stat.S_IMODE(os.stat(job.path()).st_mode) == 0o600
+    assert "neighbour" not in open(job.path()).read() and (os.name == "nt" or stat.S_IMODE(os.stat(job.path()).st_mode) == 0o600)
 
 
 def test_broken_file_or_model(capsys):

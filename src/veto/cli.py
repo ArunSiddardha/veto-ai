@@ -9,6 +9,8 @@ from .schema import Action, Verdict
 
 
 def main(argv=None) -> int:
+    from .plat import utf8
+    utf8()
     p = argparse.ArgumentParser(prog="veto")
     from importlib.metadata import PackageNotFoundError, version
     try: ver = version("veto-ai")

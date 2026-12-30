@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import base64
 import contextlib
-import fcntl
 import hashlib
 import json
 import math
@@ -23,6 +22,7 @@ import os
 import struct
 import time
 
+from . import plat
 from .tune import PROMPTS, decide
 
 NEED, KEEP, DAYS, SHARE, FLOOR, BETA, NEAR, SOFT = 300, 5000, 30, 0.0175, 0.005, 60.0, 3, 0.1
@@ -40,20 +40,20 @@ def space(p=None) -> str:
     """Which memory model the remembered numbers belong to ("" when nothing is remembered). 0.2.0 didn't note it, so unmarked ones are 0.2's."""
     p = p or path()
     try:
-        with open(p + ".space") as f: return f.read(64)
+        with open(p + ".space", encoding="utf-8") as f: return f.read(64)
     except OSError: return V02 if os.path.exists(p) else ""
 
 
 @contextlib.contextmanager
 def _lock():
     p = path(); os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
-    with open(p + ".lock", "w") as f:
-        fcntl.flock(f, fcntl.LOCK_EX); yield p
+    with open(p + ".lock", "w", encoding="utf-8") as f:
+        plat.lock(f); yield p
 
 
 def _pending(p):
     try:
-        with open(p + ".pending") as f: d = json.load(f)
+        with open(p + ".pending", encoding="utf-8") as f: d = json.load(f)
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}

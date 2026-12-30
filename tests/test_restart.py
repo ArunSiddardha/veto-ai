@@ -14,9 +14,9 @@ FAKE = "THRESH = {'ask_harm': 0.8, 'block': 0.95}\nclass V:\n    def to_dict(sel
 
 @pytest.fixture
 def copy():
-    d = tempfile.mkdtemp(prefix="vr", dir="/tmp"); shutil.copytree(SRC, d + "/veto"); open(d + "/veto/model.py", "w").write(FAKE)     # a copy of the package with a model that loads at once
+    d = tempfile.mkdtemp(prefix="vr", dir=None if sys.platform == "win32" else "/tmp"); shutil.copytree(SRC, d + "/veto"); open(d + "/veto/model.py", "w").write(FAKE)     # a copy of the package with a model that loads at once
     yield d
-    shutil.rmtree(d)
+    shutil.rmtree(d, ignore_errors=True)
 
 
 def serve(d, idle):

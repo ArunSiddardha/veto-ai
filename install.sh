@@ -39,7 +39,7 @@ main() {
         --no-setup) setup=no ;; --no-learn) learn=--no-learn ;;
         *) say "Unknown option $a. Use --no-setup or --no-learn."; exit 1 ;;
     esac; done
-    case "$(uname -s)" in Darwin|Linux) ;; *) say "Veto runs on macOS and Linux (on Windows, use WSL)."; exit 1 ;; esac
+    case "$(uname -s)" in Darwin|Linux) ;; *) say "This installer is for macOS and Linux. On Windows run: pip install veto-ai, then: veto setup claude"; exit 1 ;; esac
     mkdir -p "$ROOT"; chmod 700 "$ROOT"
     say "Installing Veto in $APP"
     with_python || with_uv

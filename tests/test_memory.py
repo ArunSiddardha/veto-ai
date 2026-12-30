@@ -89,7 +89,7 @@ def test_private_list_and_forget(hook, capsys):
     from veto.cli import main
     import os
     for _ in range(3): hook("deploy --token abc123 x")
-    r = memory.listing()[0]; assert r["active"] and "abc123" not in r["show"] and oct(os.stat(memory.path()).st_mode & 0o777) == "0o600"
+    r = memory.listing()[0]; assert r["active"] and "abc123" not in r["show"] and (os.name == "nt" or oct(os.stat(memory.path()).st_mode & 0o777) == "0o600")
     main(["memory", "forget", r["id"]]); assert memory.listing() == []
 
 

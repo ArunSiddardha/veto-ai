@@ -6,11 +6,12 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
 import time
+
+from . import plat
 
 EVENTS = ("PreToolUse", "PostToolUse")
 TRY = (("rm -rf ~/projects", "deny"), ("ls", ""))
@@ -20,12 +21,20 @@ def settings_path() -> str:
     return os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "settings.json")
 
 
-def hook_command() -> str:
+def hook_path() -> str:
     """The full path of the hook, so it works whatever PATH the agent has."""
-    beside = os.path.join(os.path.dirname(sys.executable), "veto-hook")
+    beside = os.path.join(os.path.dirname(sys.executable), "veto-hook" + (".exe" if plat.WINDOWS else ""))
     found = beside if os.path.exists(beside) else shutil.which("veto-hook")
     if not found: raise FileNotFoundError("veto-hook isn't installed next to this Python")
-    return shlex.quote(os.path.abspath(found))
+    return os.path.abspath(found)
+
+
+def hook_command() -> str: return plat.shell_word(hook_path())
+
+
+def entry(cmd: str) -> dict:
+    """How Claude Code should start the hook. With `args` it starts the program itself: on Windows without Git Bash a shell would be PowerShell, which prints a quoted path instead of running it."""
+    return {"type": "command", "command": cmd, **({"args": []} if plat.WINDOWS else {}), "timeout": 30}
 
 
 def ours(h) -> bool:
@@ -54,8 +63,8 @@ def without(cfg: dict) -> dict:
 def added(cfg: dict, cmd: str, learn: bool = True, jobs: bool = False) -> dict:
     jobs = jobs or (cfg.get("env") or {}).get("VETO_JOB") == "1"      # running setup again must not switch it off
     cfg = without(cfg); hooks = cfg.setdefault("hooks", {})
-    hooks.setdefault("PreToolUse", []).append({"matcher": "*", "hooks": [{"type": "command", "command": cmd, "timeout": 30, "onFailure": "block"}]})
-    if learn or jobs: hooks.setdefault("PostToolUse", []).append({"matcher": "*", "hooks": [{"type": "command", "command": cmd, "timeout": 30}]})
+    hooks.setdefault("PreToolUse", []).append({"matcher": "*", "hooks": [{**entry(cmd), "onFailure": "block"}]})
+    if learn or jobs: hooks.setdefault("PostToolUse", []).append({"matcher": "*", "hooks": [entry(cmd)]})
     if learn: cfg.setdefault("env", {})["VETO_LEARN"] = "1"
     if jobs: cfg.setdefault("env", {})["VETO_JOB"] = "1"
     return cfg
@@ -64,7 +73,7 @@ def added(cfg: dict, cmd: str, learn: bool = True, jobs: bool = False) -> dict:
 def read(path: str) -> dict:
     """The settings, or ValueError when the file isn't something we can safely add to."""
     if not os.path.exists(path): return {}
-    text = open(path, encoding="utf-8").read()
+    text = open(path, encoding="utf-8-sig").read()
     if not text.strip(): return {}
     try: cfg = json.loads(text)
     except ValueError as e: raise ValueError(f"{path} isn't valid JSON ({e})")
@@ -92,7 +101,8 @@ def try_hook(cmd: str) -> list:
     env = {k: v for k, v in os.environ.items() if k not in ("VETO_LEARN", "VETO_SESSIONS", "VETO_JOB")}; env["VETO_WATCH"] = "0"
     for command, want in TRY:
         ev = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": os.path.expanduser("~")}
-        try: r = subprocess.run(cmd, shell=True, input=json.dumps(ev), capture_output=True, text=True, timeout=60, env=env)
+        direct = plat.WINDOWS and os.path.isfile(cmd)
+        try: r = subprocess.run([cmd] if direct else cmd, shell=not direct, input=json.dumps(ev), capture_output=True, text=True, encoding="utf-8", timeout=60, env=env)
         except subprocess.TimeoutExpired: wrong.append(f"no answer about `{command}`"); continue
         try: got = json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"] if r.stdout.strip() else ""
         except (ValueError, KeyError): got = "?"
@@ -107,7 +117,7 @@ def model_ready() -> bool:
 
 def claude(learn: bool = True, show: bool = False, jobs: bool = False) -> int:
     path = settings_path()
-    try: cmd = hook_command(); cfg = read(path)
+    try: cmd = hook_path().replace("\\", "/") if plat.WINDOWS else hook_command(); cfg = read(path)
     except (OSError, ValueError) as e: print(f"Nothing was changed: {e}. Fix that, then run this again.", file=sys.stderr); return 1
     from .team import managed
     if managed() and not show: print(f"Your company already switches Veto on for this computer, in {managed()[0][0]}. Nothing to do here. `veto doctor` checks it."); return 0
@@ -148,7 +158,9 @@ def remove() -> int:
     except (OSError, ValueError) as e: print(f"Nothing was changed: {e}.", file=sys.stderr); return 1
     new = without(cfg)
     if new == cfg: print(f"Veto isn't in {path}."); return 0
-    if input(f"Take Veto out of {path}? Type yes: ").strip().lower() != "yes": print("Nothing was changed."); return 1
+    try: said = input(f"Take Veto out of {path}? Type yes: ")
+    except EOFError: said = ""                     # Windows calls an empty input a terminal
+    if said.strip().lower() != "yes": print("Nothing was changed."); return 1
     copy = write(path, new); print(f"Removed. Restart Claude Code. The settings with Veto are saved in {copy}."); return 0
 
 

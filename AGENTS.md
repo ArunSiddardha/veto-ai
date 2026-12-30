@@ -14,13 +14,20 @@ Veto is a small local model that checks each action a coding agent is about to t
 - While they work, the model runs in the background and uses about 620 MB of memory. It stops after four hours without work.
 - It needs no sudo and no account.
 
-## 2. Install (macOS, Linux or WSL)
+## 2. Install
 
-Download the script, read it, then run it:
+On macOS, Linux or WSL, download the script, read it, then run it:
 
 ```bash
 curl -LsSf https://raw.githubusercontent.com/ArunSiddardha/veto-ai/release/install.sh -o /tmp/veto-install.sh
 sh /tmp/veto-install.sh              # or: sh /tmp/veto-install.sh --no-learn
+```
+
+On Windows, use pip instead, with Python 3.10 to 3.14. In this guide, write `veto` where it says `~/.veto/app/bin/veto`:
+
+```powershell
+pip install veto-ai
+veto setup claude                    # or: veto setup claude --no-learn
 ```
 
 Give it up to 10 minutes on a slow connection. If the download stops, run `~/.veto/app/bin/veto download`: it carries on from where it stopped. Then run `~/.veto/app/bin/veto setup claude`, with `--no-learn` if they chose that.

@@ -24,7 +24,7 @@ macOS, Linux or WSL. One command, no sudo:
 curl -LsSf https://raw.githubusercontent.com/ArunSiddardha/veto-ai/release/install.sh | sh
 ```
 
-Or with pip, in a Python 3.10 to 3.14 environment of your choice:
+On Windows, or anywhere else with Python 3.10 to 3.14, use pip:
 
 ```bash
 pip install veto-ai

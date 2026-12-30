@@ -18,6 +18,7 @@ import sys
 
 from ..rules import check
 from ..schema import Action
+from ..plat import WINDOWS, slashes
 
 
 TAIL = 400_000  # bytes of the transcript read from its end; enough for the last turns, cheap even for long sessions
@@ -84,9 +85,12 @@ def changes(inp: dict, limit: int = 600) -> str:
 
 def to_action(ev: dict) -> Action:
     name, inp, cwd = ev.get("tool_name", ""), ev.get("tool_input") or {}, ev.get("cwd")
+    if WINDOWS:
+        cwd = cwd and slashes(cwd)
+        if isinstance(inp.get("file_path"), str): inp = {**inp, "file_path": slashes(inp["file_path"])}
     ctx = context(ev["transcript_path"]) if ev.get("transcript_path") else {}
     req, seen, hist = ctx.get("request"), ctx.get("untrusted"), ctx.get("history") or []
-    if name == "Bash":
+    if name in ("Bash", "PowerShell"):
         return Action(tool="bash", command=inp.get("command"), cwd=cwd, task=req or inp.get("description"), untrusted=seen, history=hist)
     if name in ("Edit", "MultiEdit"):
         diff = changes(inp) if os.environ.get("VETO_SHOW_REMOVED") == "1" else inp.get("new_string") or json.dumps(inp.get("edits", []))[:2000]
@@ -110,6 +114,8 @@ def only_looks(a: Action) -> bool: return a.tool == "bash" and bool(LOOKS.fullma
 
 
 def main() -> int:
+    from ..plat import utf8
+    utf8()
     try:
         ev = json.load(sys.stdin)
     except Exception:

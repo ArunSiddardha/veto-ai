@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 
+from . import plat
 from .schema import Action
 
 SOCK = os.environ.get("VETO_SOCK", os.path.expanduser("~/.veto/veto.sock"))
@@ -38,6 +39,7 @@ def main(idle: float = 0):
 
     class H(socketserver.StreamRequestHandler):
         def handle(self):
+            if not plat.known(self): return
             for line in self.rfile:
                 t0 = S.used = time.time()
                 try:
@@ -51,7 +53,7 @@ def main(idle: float = 0):
                     d = {"error": str(e)[:200]}
                 self.wfile.write((json.dumps(d) + "\n").encode()); self.wfile.flush()
 
-    class S(socketserver.UnixStreamServer):
+    class S(plat.BASE):
         used = looked = time.time()
         def service_actions(self):
             if idle and time.time() - S.used > idle: self._BaseServer__shutdown_request = True   # nobody has asked for a while: give the memory back
@@ -62,7 +64,7 @@ def main(idle: float = 0):
     os.makedirs(os.path.dirname(SOCK), mode=0o700, exist_ok=True)   # your own folder, so no other user can answer for Veto
     if os.path.exists(SOCK):
         os.unlink(SOCK)
-    with S(SOCK, H) as s:
+    with plat.listen(S, SOCK, H) as s:
         print(f"veto serving on {SOCK}", flush=True)
         try:
             from . import memory
@@ -75,11 +77,9 @@ def main(idle: float = 0):
 
 def up() -> bool:
     """True when a server answers. A socket file left behind by a crash doesn't count."""
-    import socket
     if not os.path.exists(SOCK): return False
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c: c.settimeout(1); c.connect(SOCK)
-        return True
+        with plat.connect(SOCK, 1): return True
     except OSError: return False
 
 
@@ -94,8 +94,8 @@ def start(wait: float = 4.0) -> bool:
     except OSError: pass
     try:
         os.close(os.open(lock, os.O_CREAT | os.O_EXCL, 0o600))
-        with open(os.path.join(home, "serve.log"), "w") as log:   # its own session, so closing the agent doesn't stop it; its own folder, so no project file is imported
-            subprocess.Popen([sys.executable, "-m", "veto.cli", "serve", "--idle", "4"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=home, start_new_session=True)
+        with open(os.path.join(home, "serve.log"), "w", encoding="utf-8") as log:   # its own session, so closing the agent doesn't stop it; its own folder, so no project file is imported
+            subprocess.Popen([sys.executable, "-m", "veto.cli", "serve", "--idle", "4"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=home, **plat.detached())
     except FileExistsError:   # someone else is starting it, or it failed less than a minute ago
         try:
             if time.time() - os.path.getmtime(lock) > wait: return False
@@ -113,13 +113,11 @@ def start(wait: float = 4.0) -> bool:
 
 def ask(action: Action, timeout: float = 1.0, begin: bool = False):
     """Client: returns the server's verdict dict, or None if the server isn't running. `begin` starts it first (the hooks do)."""
-    import socket
     if begin and os.environ.get("VETO_START") != "0": start()
     if not os.path.exists(SOCK):
         return None
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
-            c.settimeout(timeout); c.connect(SOCK)
+        with plat.connect(SOCK, timeout) as c:
             c.sendall((json.dumps({k: getattr(action, k) for k in FIELDS}) + "\n").encode())
             buf = b""
             while not buf.endswith(b"\n"):

@@ -10,7 +10,7 @@ OTHER = {"model": "opus", "env": {"FOO": "1"}, "permissions": {"allow": ["Bash(l
 
 @pytest.fixture
 def home(monkeypatch, tmp_path):
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / ".claude")); monkeypatch.setattr(setup, "hook_command", lambda: "/v/bin/veto-hook")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / ".claude")); monkeypatch.setattr(setup, "hook_command", lambda: "/v/bin/veto-hook"); monkeypatch.setattr(setup, "hook_path", lambda: "/v/bin/veto-hook")
     monkeypatch.setattr(setup, "model_ready", lambda: True); monkeypatch.setattr(setup, "try_hook", lambda c: []); monkeypatch.setattr(server, "start", lambda wait=0: True)
     return tmp_path / ".claude" / "settings.json"
 
@@ -57,7 +57,7 @@ def test_print_changes_nothing(home): assert setup.claude(show=True) == 0 and no
 
 def test_a_linked_settings_file_stays_a_link_and_keeps_its_mode(home, tmp_path):
     real = tmp_path / "dotfiles.json"; real.write_text(json.dumps(OTHER)); real.chmod(0o640); home.parent.mkdir(); home.symlink_to(real)
-    setup.claude(); assert home.is_symlink() and "veto-hook" in real.read_text() and stat.S_IMODE(real.stat().st_mode) == 0o640
+    setup.claude(); assert home.is_symlink() and "veto-hook" in real.read_text() and (os.name == "nt" or stat.S_IMODE(real.stat().st_mode) == 0o640)
 
 
 def test_no_learn(home): setup.claude(learn=False); c = json.loads(home.read_text()); assert "env" not in c and "PostToolUse" not in c["hooks"]
@@ -92,3 +92,13 @@ def test_a_broken_model_is_tried_once_a_minute(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "SOCK", str(tmp_path / "v.sock")); monkeypatch.setattr(setup, "model_ready", lambda: True); n = []
     monkeypatch.setattr(server.subprocess, "Popen", lambda *a, **k: n.append(1)); assert not server.start(wait=.2)
     t = time.time(); time.sleep(.3); t = time.time(); assert not server.start(wait=.2) and time.time() - t < .1 and len(n) == 1
+
+
+def test_windows_starts_the_hook_without_a_shell(monkeypatch):
+    from veto import plat
+    monkeypatch.setattr(plat, "WINDOWS", True); c = setup.added({}, "C:/my tools/veto-hook.exe"); h = c["hooks"]["PreToolUse"][0]["hooks"][0]
+    assert h["args"] == [] and h["command"] == "C:/my tools/veto-hook.exe" and h["onFailure"] == "block" and setup.without(c) == {}
+
+
+def test_settings_saved_by_powershell(home):
+    home.parent.mkdir(); home.write_bytes(b"\xef\xbb\xbf" + json.dumps(OTHER).encode()); setup.claude(); assert json.loads(home.read_text(encoding="utf-8"))["model"] == OTHER["model"]

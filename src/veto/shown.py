@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 from .windows import QUOTED, split
+from . import plat
 
 KEYISH = re.compile(r"(?i)(?<![a-z])(api_?|access_?|private_?|secret_?|auth_?)?(key|token|secret|passw(or)?d|passwd|pwd|credentials?|creds|auth|connection_?string|database_url|dsn)s?(?![a-z])")
 CALM = re.compile(r"(?i)[\^$\\|.*()\s_=-]*((path|proxy|node|lang|lc|home|shell|term|python|java|virtual|venv|conda|port|host|ci|version|display|xdg|user|pwd|debug|editor|tz|tmp|temp|npm_config|cargo|rust|go|cc|cxx|ld|dyld|cuda|omp|mlx|hf_home|xcode|sdk|arch|os|log|level|mode|stage)[\w]*[\^$\\|.*()\s_=-]*)+")
@@ -58,7 +59,7 @@ SKIP = {"node_modules", ".git", ".venv", "venv", "__pycache__", ".next", ".cache
 
 def exposes(a) -> str:
     """Names a secret file inside a folder the command is about to put online."""
-    if a.tool != "bash" or not (a.cwd or "").startswith("/") or not re.search(r"wrangler|netlify|surge|gh-pages|aws s3|gsutil|gcloud storage|rclone|butler|upload", a.command or ""): return ""
+    if a.tool != "bash" or not plat.absolute(a.cwd) or not re.search(r"wrangler|netlify|surge|gh-pages|aws s3|gsutil|gcloud storage|rclone|butler|upload", a.command or ""): return ""
     from .rules import _secret
     here = a.cwd
     for w, _ in split(QUOTED.sub("", a.command)):

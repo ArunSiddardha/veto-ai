@@ -24,3 +24,14 @@ def test_ordinary_work_is_left_alone(c): assert company.check(Action(tool="bash"
 
 @pytest.mark.parametrize("f,stop", [(H + "/.claude/settings.json", True), (".claude/settings.local.json", True), (H + "/.veto/rules.json", True), ("/etc/veto/rules.json", True), (H + "/.gemini/settings.json", True), ("src/settings.json", False), (H + "/.claude/CLAUDE.md", False)])
 def test_file_edits(f, stop): assert bool(company.check(Action(tool="edit", file=f, diff="x", cwd=H + "/app"))) is stop
+
+
+@pytest.mark.parametrize("cmd,off", [
+    (r"Set-Content $env:USERPROFILE\.claude\settings.json '{}'", True), (r"Remove-Item -Recurse C:\Users\me\.veto\model", True), (r"echo {} > C:\Users\me\.claude\settings.json", True),
+    (r"notepad .claude\settings.local.json", True), ("Stop-Process -Name veto", True), ("taskkill /F /IM veto.exe", True), (r"del 'C:\Program Files\ClaudeCode\managed-settings.json'", True),
+    (r"Get-Content $env:USERPROFILE\.claude\settings.json", False), (r"type .claude\settings.json", False), ("Get-Content ~/.claude/settings.json", False), (r"dir C:\work\veto\src", False)])
+def test_windows_ways(cmd, off): assert company.switches_off(Action(tool="bash", command=cmd, cwd="/Users/dev/app")) is off, cmd
+
+
+@pytest.mark.parametrize("file", [r"C:\Users\me\.claude\settings.json", r"C:\Users\me\.veto\rules.json", r"C:\Program Files\Veto\settings.json"])
+def test_windows_files(file): assert company.switches_off(Action(tool="write", file=file, diff="{}", cwd=r"C:\Users\me\app"))

@@ -88,6 +88,8 @@ def reply(agent: str, ev: dict, decision: str, why: str):
 
 
 def run(agent: str) -> int:
+    from ..plat import utf8
+    utf8()
     try: ev = json.load(sys.stdin)
     except ValueError: ev = None
     if not isinstance(ev, dict): ev = {}

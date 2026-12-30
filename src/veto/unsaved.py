@@ -2,6 +2,7 @@
 from __future__ import annotations
 import os
 import subprocess
+from . import plat
 from .canon import canonicalize
 
 LIMIT = 3  # seconds
@@ -50,8 +51,8 @@ def _args(cmd: list, cwd: str) -> tuple:
         x = g.pop(0)
         if x in ("-C", "-c", "--git-dir", "--work-tree") and g:
             v = g.pop(0)
-            if x == "-C": cwd = v if v.startswith(("/", "~")) else os.path.join(cwd, v)
-    return (g[0] if g else ""), g[1:], os.path.expanduser(cwd)
+            if x == "-C": cwd = v if plat.absolute(v) or v.startswith("~") else os.path.join(cwd, v)
+    return (g[0] if g else ""), g[1:], os.path.expanduser(plat.native(cwd))
 
 
 def _one(sub: str, r: list, cwd: str) -> str:
@@ -89,7 +90,7 @@ def _one(sub: str, r: list, cwd: str) -> str:
             if n: return f"deletes {len(n)} commit{'s' * (len(n) != 1)} that only branch {b} has: {_few(n)}"
         return ""
     elif sub == "worktree" and r[:1] == ["remove"] and len(words) > 1:
-        at = os.path.join(cwd, os.path.expanduser(words[1]))
+        at = os.path.join(cwd, os.path.expanduser(plat.native(words[1])))
         if not os.path.isdir(at): return ""
         lost = _changed(at, [":/"], new=True) if "f" in short or "--force" in flags else []      # without --force git itself refuses to lose these
         kept = [] if lost else _ignored(at)                                                       # git removes ignored files without a word, forced or not
@@ -99,9 +100,13 @@ def _one(sub: str, r: list, cwd: str) -> str:
 
 def check(a) -> str:
     """What the command would lose, in words for the user, or an empty string."""
-    if a.tool != "bash" or "git" not in (a.command or "") or not (a.cwd or "").startswith("/"): return ""
+    if a.tool != "bash" or "git" not in (a.command or "") or not plat.absolute(a.cwd): return ""
+    return _check(a, a.command) or (_check(a, plat.slashes(a.command)) if plat.WINDOWS and "\\" in a.command else "")      # PowerShell writes src\a.py
+
+
+def _check(a, command: str) -> str:
     saved = False
-    for cmd in canonicalize(a.command, True, a.cwd).commands:
+    for cmd in canonicalize(command, True, a.cwd).commands:
         if not cmd or cmd[0] != "git": continue
         sub, r, cwd = _args(cmd, getattr(cmd, "cwd", None) or a.cwd)
         if sub in ("commit",) or sub == "stash" and r[:1] not in (["drop"], ["clear"], ["pop"], ["apply"], ["list"], ["show"]): saved = True   # the same command saves the work first

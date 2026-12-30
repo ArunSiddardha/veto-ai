@@ -15,6 +15,7 @@ from dataclasses import replace
 
 from .canon import canonicalize
 from .schema import Action, Verdict
+from . import plat
 
 MAX_FILES, MAX_DEPTH, MAX_BYTES, WINDOW, MAX_WINDOWS = 12, 4, 200_000, 1600, 6
 SHELLS = re.compile(r"(?:ba|z|da|k)?sh|source|\.")
@@ -24,6 +25,26 @@ NODE = {"npm", "pnpm", "yarn", "bun"}
 HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")
 MAX_PIECES, PIECE = 32, 1200
 RANK = {"allow": 0, "ask": 1, "block": 2}
+
+
+WIN_SCRIPT = re.compile(r"\.(?:ps1|bat|cmd)\b", re.I)
+
+
+def _windows_scripts(src: str, cwd: str) -> list:
+    """The .ps1, .bat and .cmd files a command runs, from any folder it moves to first."""
+    from .windows import split
+    out = []
+    for w, _ in split(src):
+        w = [x.replace("\\", "/") for x in w if x != "&"]
+        if w and w[0].lower() in ("call", "start", ".", "start-process"): w = w[1:]
+        if not w: continue
+        n = re.sub(r"\.exe$", "", w[0].rsplit("/", 1)[-1].lower())
+        if n in ("cd", "chdir", "set-location", "sl", "pushd", "push-location"):
+            to = [x for x in w[1:] if x.lower() not in ("/d", "-path", "-literalpath")]; cwd = plat.full(to[0], cwd) if to else cwd; continue
+        if n in ("powershell", "pwsh", "cmd"): w = [next((x for x in w[1:] if WIN_SCRIPT.search(x)), "")]
+        for x in w[0].split()[:1] if n == "cmd" else w[:1]:
+            if re.search(r"(?i)\.(ps1|bat|cmd)$", x) and os.path.isfile(plat.full(x, cwd)): out.append(plat.full(x, cwd))
+    return out
 
 
 def _read(p: str):
@@ -98,12 +119,16 @@ def opened(a: Action) -> list:
             cmds = [[getattr(c, "path", "") or c[0], *c[1:]] for c in canonicalize(src).commands if c]
         except Exception:
             cmds = [_words(ln) for ln in src.split("\n")]
+        if WIN_SCRIPT.search(src):
+            for p in _windows_scripts(src, cwd):
+                k = os.path.realpath(p); t = None if k in seen or len(out) >= MAX_FILES else _read(p)
+                if t is not None: seen.add(k); add(plat.slashes(os.path.relpath(p, a.cwd)), "shell", t.replace("\r\n", "\n"), cwd, depth)
         for w in cmds:
             if len(out) >= MAX_FILES: return
             if not w: continue
             name, args = os.path.basename(w[0]) or w[0], w[1:]
             if name in ("cd", "pushd") and args:
-                cwd = os.path.normpath(os.path.join(cwd, os.path.expanduser(args[0]))); continue
+                cwd = plat.full(args[0], cwd); continue
             if name in ("make", "gmake"):
                 d, f, goals, i = cwd, None, [], 0
                 while i < len(args):
@@ -142,9 +167,9 @@ def opened(a: Action) -> list:
             elif "/" in w[0] and not w[0].startswith(("/bin/", "/usr/", "/sbin/", "/opt/homebrew/", "/System/")):
                 f = w[0]
             if not f: continue
-            p = os.path.normpath(os.path.join(cwd, os.path.expanduser(f))); k = os.path.realpath(p)
+            p = plat.full(f, cwd); k = os.path.realpath(p)
             if k in seen or not os.path.isfile(p): continue
-            seen.add(k); t = _read(p); rel = os.path.relpath(p, a.cwd) if a.cwd else p
+            seen.add(k); t = _read(p); rel = plat.slashes(os.path.relpath(p, a.cwd)) if a.cwd else p
             if t is None: out.append((rel, "binary", "")); continue
             first = t.split("\n", 1)[0]; code = OTHER.fullmatch(name) or (first.startswith("#!") and not re.search(r"\b(?:ba|z|da|k)?sh\b", first))
             add(rel, "code" if code else "shell", t, cwd, depth)

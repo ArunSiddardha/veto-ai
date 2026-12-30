@@ -11,7 +11,6 @@ Limit: an agent that can write any file you can write could edit that file. The 
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
@@ -19,6 +18,7 @@ import re
 import shlex
 import time
 
+from . import plat
 from .schema import Action, Verdict
 
 NEED, DAYS, MAX_BYTES = 3, 30, 5_000_000
@@ -41,8 +41,9 @@ def on() -> bool:
 def touches_memory(a: Action) -> bool:
     """True when an action names Veto's own memory. The agent must not teach its own guard."""
     text = " ".join(str(x) for x in (a.command, a.file, json.dumps(a.args) if a.args else "") if x).replace("'", "").replace('"', "").replace("\\", "")
+    text += " " + " ".join(str(x) for x in (a.command, a.file) if x and "\\" in str(x)).replace("\\", "/")
     if a.tool in ("edit", "write"):
-        return os.path.realpath(os.path.expanduser(a.file or "")) == os.path.realpath(path()) or "/.veto/" in (a.file or "")
+        return os.path.realpath(os.path.expanduser(a.file or "")) == os.path.realpath(path()) or "/.veto/" in (a.file or "").replace("\\", "/")
     from . import personal, tune
     return bool(re.search(r"\.veto\b|VETO_(MEMORY|LEARN|TUNE|PERSONAL|JOB)|veto\.(memory|tune|personal)|\bPostToolUse\b.*veto", text)) or path() in text or tune.path() in text or personal.path() in text
 
@@ -97,10 +98,10 @@ def key(a: Action):
 @contextlib.contextmanager
 def _store(write: bool):
     p = path(); os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
-    with open(p + ".lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with open(p + ".lock", "w", encoding="utf-8") as lock:
+        plat.lock(lock)
         try:
-            with open(p) as f: d = json.load(f)
+            with open(p, encoding="utf-8") as f: d = json.load(f)
             if not isinstance(d.get("learned"), dict) or not isinstance(d.get("pending"), dict): raise ValueError
         except (OSError, ValueError, AttributeError):
             d = {"learned": {}, "pending": {}}
@@ -110,7 +111,7 @@ def _store(write: bool):
         yield d
         if write:
             fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as f: json.dump(d, f, indent=1)
+            with os.fdopen(fd, "w", encoding="utf-8") as f: json.dump(d, f, indent=1)
             os.replace(p + ".tmp", p)
 
 

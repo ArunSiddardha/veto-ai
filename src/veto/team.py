@@ -20,7 +20,7 @@ def managed() -> list:
         try: names = [os.path.join(sub, n) for n in sorted(os.listdir(sub)) if n.endswith(".json")]
         except OSError: names = []
         for p in [os.path.join(d, "managed-settings.json")] + names:
-            try: cfg = json.load(open(p))
+            try: cfg = json.load(open(p, encoding="utf-8-sig"))
             except (OSError, ValueError): continue
             from .setup import ours
             if isinstance(cfg, dict) and any(ours(h) for g in (cfg.get("hooks") or {}).get("PreToolUse", []) if isinstance(g, dict) for h in g.get("hooks", [])): out.append((p, cfg))
@@ -100,6 +100,6 @@ def write(out: str, watch: bool = True, learn: bool = True) -> int:
          "README.txt": README.format(mode=mode, other="false" if watch else "true", switch="protection on" if watch else "to a trial")}
     for n, t in F.items():
         p = os.path.join(out, n)
-        with open(p, "w") as f: f.write(t)
+        with open(p, "w", encoding="utf-8") as f: f.write(t)
         if n.endswith(".sh"): os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR)
     print(f"Wrote {len(F)} files to {out}. Nothing on this computer was changed.\n\n{mode}\n\nNext: read {os.path.join(out, 'README.txt')}"); return 0

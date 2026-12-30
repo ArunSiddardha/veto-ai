@@ -31,7 +31,7 @@ class Model:
 
     def __init__(self, run: str = DEFAULT_RUN):
         self.run = run
-        self.meta = json.load(open(os.path.join(run, "meta.json")))
+        self.meta = json.load(open(os.path.join(run, "meta.json"), encoding="utf-8-sig"))
         self.T = self.meta.get("temperature", 1.0)
         if run == HOME and self.meta.get("version") != "0.6": print("veto: the model on disk is from an older version. Run `veto download` to get the matching one.", file=sys.stderr)
         threads = int(os.environ.get("VETO_THREADS", "4"))

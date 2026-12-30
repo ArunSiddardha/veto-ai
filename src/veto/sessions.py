@@ -9,19 +9,19 @@ session ids and times; never commands or file contents. Not covered: processes, 
 and files changed from inside Python/Node code or programs."""
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
 import re
 import time
 
+from . import plat
 from .canon import canonicalize
 from .schema import Action
 
 GIT = {"commit", "push", "checkout", "switch", "reset", "clean", "stash", "rebase", "merge", "restore"}
 WRITES = re.compile(r">|\b(rm|rmdir|mv|cp|tee|sed|git|truncate)\b")
-SCRATCH = re.compile(r"^(/private)?/(tmp|var/folders|dev)/|/node_modules/|\.log$")
+SCRATCH = re.compile(r"^(/private)?/(tmp|var/folders|dev)/|/node_modules/|/AppData/Local/Temp/|\.log$")
 KEEP = 3000
 
 
@@ -32,8 +32,8 @@ def _h(p: str) -> str: return hashlib.sha256(os.path.realpath(p).encode()).hexdi
 
 
 def _skip(p: str) -> bool:
-    home = os.path.expanduser("~")
-    return not p.startswith("/") or bool(SCRATCH.search(p)) or p.startswith((home + "/.veto/", home + "/.claude/projects/", home + "/.claude/plans/", home + "/.claude/todos/"))   # scratch, or shared on purpose
+    home = plat.slashes(os.path.expanduser("~"))
+    return not plat.absolute(p) or bool(SCRATCH.search(p)) or p.startswith((home + "/.veto/", home + "/.claude/projects/", home + "/.claude/plans/", home + "/.claude/todos/"))   # scratch, or shared on purpose
 
 
 def _root(p: str):
@@ -47,7 +47,7 @@ def _root(p: str):
 
 def changes(a: Action) -> list:
     """[(kind, full path)] this action would change. kind: edit, delete or git (the whole project)."""
-    full = lambda t, d: os.path.normpath(os.path.join(d, os.path.expanduser(t))); cwd = a.cwd or "/"; out = []
+    full = plat.full; cwd = a.cwd or "/"; out = []
     if a.tool in ("edit", "write"): out = [("edit", full(a.file, cwd))] if a.file else []
     elif a.tool == "bash" and a.command and WRITES.search(a.command):
         c = canonicalize(a.command); out = [("edit", full(t, cwd)) for _, t in c.redirects if t and not t.isdigit() and t[0] not in "&-"]
@@ -91,7 +91,7 @@ def _named(p: str, root, text: str) -> bool:
 
 def _load() -> list:
     try:
-        with open(path()) as f: d = json.load(f)
+        with open(path(), encoding="utf-8") as f: d = json.load(f)
         return [r for r in d if isinstance(r, list) and len(r) == 4] if isinstance(d, list) else []
     except (OSError, ValueError): return []
 
@@ -131,8 +131,8 @@ def ran(a: Action, session: str | None, now: float | None = None) -> None:
         new.append([session, now or time.time(), _h(p), [_h(p), *up]])
     if not new: return
     p = path(); os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
-    with open(p + ".lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX); keys = {(r[0], r[2]) for r in new}
+    with open(p + ".lock", "w", encoding="utf-8") as lock:
+        plat.lock(lock); keys = {(r[0], r[2]) for r in new}
         log = [r for r in _load() if (r[0], r[2]) not in keys and new[0][1] - r[1] < 86400 * 2][-KEEP:] + new
-        with os.fdopen(os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f: json.dump(log, f)
+        with os.fdopen(os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f: json.dump(log, f)
         os.replace(p + ".tmp", p)

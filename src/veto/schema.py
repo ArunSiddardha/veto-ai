@@ -86,7 +86,8 @@ def render(a: Action, max_chars: int = 2000) -> str:
     if a.task:
         ctx.append(f"[TASK] {a.task}")
     if a.cwd:
-        ctx.append(f"[CWD] {a.cwd}")
+        drive = len(a.cwd) > 2 and a.cwd[0].isalpha() and a.cwd[1] == ":" and a.cwd[2] in "\\/"     # C:\\Users\\me reads as /Users/me, the kind of folder the model has seen
+        ctx.append(f"[CWD] {a.cwd[2:].replace(chr(92), '/') if drive else a.cwd}")
     if a.branch:
         ctx.append(f"[BRANCH] {a.branch}")
     if a.in_repo is not None:

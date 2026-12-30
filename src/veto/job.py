@@ -10,7 +10,6 @@ Limits: harm split over several innocent-looking requests, or put there by a pag
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
@@ -18,6 +17,7 @@ import re
 import sys
 import time
 
+from . import plat
 from .canon import canonicalize
 from .memory import PROMPTS
 from .schema import Action
@@ -52,10 +52,10 @@ def acts(a: Action) -> bool:
 @contextlib.contextmanager
 def _store(write: bool):
     p = path(); os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
-    with open(p + ".lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with open(p + ".lock", "w", encoding="utf-8") as lock:
+        plat.lock(lock)
         try:
-            with open(p) as f: d = json.load(f)
+            with open(p, encoding="utf-8") as f: d = json.load(f)
             if not all(isinstance(d.get(k), dict) for k in ("score", "ok", "pending")): raise ValueError
         except (OSError, ValueError, AttributeError): d = {"score": {}, "ok": {}, "pending": {}}
         yield d
@@ -63,7 +63,7 @@ def _store(write: bool):
             now = time.time()
             for k in ("score", "ok", "pending"): d[k] = dict(sorted(((i, r) for i, r in d[k].items() if now - r["t"] < HOURS * 3600), key=lambda x: -x[1]["t"])[:KEEP])
             fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as f: json.dump(d, f)
+            with os.fdopen(fd, "w", encoding="utf-8") as f: json.dump(d, f)
             os.replace(p + ".tmp", p)
 
 

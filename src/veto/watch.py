@@ -11,8 +11,9 @@ import json
 import os
 import re
 import time
+from . import plat
 
-ADMIN = "/etc/veto/settings.json"
+ADMIN = plat.ADMIN + "/settings.json"
 KEEP = 5_000_000   # bytes before the log moves to log.jsonl.1
 
 
@@ -23,7 +24,7 @@ def log_path() -> str: return os.path.join(home(), "log.jsonl")
 def settings() -> dict:
     out = {}
     for p in (os.path.join(home(), "settings.json"), ADMIN):     # the administrator's file comes last, so it wins
-        try: d = json.load(open(p))
+        try: d = json.load(open(p, encoding="utf-8-sig"))
         except (OSError, ValueError): continue
         if isinstance(d, dict): out.update({k: d[k] for k in ("watch", "log") if isinstance(d.get(k), bool)})
     return out
@@ -34,13 +35,13 @@ def logs() -> bool: s = settings(); return s.get("log", s.get("watch", False))
 
 
 def by_admin(key: str) -> bool:
-    try: return key in json.load(open(ADMIN))
+    try: return key in json.load(open(ADMIN, encoding="utf-8-sig"))
     except (OSError, ValueError, TypeError): return False
 
 
 def put(**kv):
     os.makedirs(home(), mode=0o700, exist_ok=True); p = os.path.join(home(), "settings.json")
-    try: d = json.load(open(p)); d = d if isinstance(d, dict) else {}
+    try: d = json.load(open(p, encoding="utf-8-sig")); d = d if isinstance(d, dict) else {}
     except (OSError, ValueError): d = {}
     tmp = f"{p}.{os.getpid()}"
     with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f: json.dump({**d, **kv}, f)
@@ -71,7 +72,7 @@ def record(act, decision: str, why: str, who: str, watched: bool):
 def rows(days: float) -> list:
     out, since = [], time.time() - days * 86400
     for p in (log_path() + ".1", log_path()):
-        try: lines = open(p).read().splitlines()
+        try: lines = open(p, encoding="utf-8").read().splitlines()
         except OSError: continue
         for l in lines:
             try: r = json.loads(l)

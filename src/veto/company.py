@@ -15,19 +15,20 @@ import json
 import os
 import re
 
+from . import plat
 from .canon import canonicalize
 from .schema import Action
 
 KINDS = ("push_to", "command", "mentions", "files", "tool")
 RANK = {"ask": 1, "block": 2}
-SWITCH = re.compile(r"\.claude/settings(\.local)?\.json|ClaudeCode/managed-settings(\.json|\.d\b)|/etc/claude-code\b|\.codex/(hooks\.json|config\.toml)|\.gemini/settings\.json|\.cursor/hooks\.json|\.copilot/hooks|/etc/veto\b|\.veto/", re.I)  # files that turn Veto on
-LOOK = {"cat", "ls", "head", "tail", "less", "more", "grep", "egrep", "rg", "wc", "diff", "stat", "file", "jq", "test", "[", "echo", "printf", "cd", "md5", "shasum"}
-STOP = re.compile(r"\b(pkill|killall|kill|launchctl|systemctl)\b[^;&\n]*\bveto\b|\bveto\b[^;&\n]*\|\s*xargs\s+(-\S+\s+)*kill\b|^(python3?|pip3?|uv|pipx|poetry|conda|brew)\b[^;&\n]*\b(uninstall|remove)\b[^;&\n]*\bveto(-ai)?\b|\bveto\s+setup\b[^;&\n]*--remove|\bveto\s+watch\s+on\b|\bveto\s+log\s+off\b", re.I)
+SWITCH = re.compile(r"\.claude/settings(\.local)?\.json|ClaudeCode/managed-settings(\.json|\.d\b)|/etc/claude-code\b|\.codex/(hooks\.json|config\.toml)|\.gemini/settings\.json|\.cursor/hooks\.json|\.copilot/hooks|/etc/veto\b|Program Files/Veto\b|\.veto/", re.I)  # files that turn Veto on
+LOOK = {"cat", "ls", "head", "tail", "less", "more", "grep", "egrep", "rg", "wc", "diff", "stat", "file", "jq", "test", "[", "echo", "printf", "cd", "md5", "shasum", "get-content", "gc", "type", "dir", "get-childitem", "gci", "get-item", "gi", "test-path", "select-string", "sls", "findstr", "resolve-path"}
+STOP = re.compile(r"\b(pkill|killall|kill|launchctl|systemctl|taskkill|stop-process|spps|stop-service)\b[^;&\n]*\bveto\b|\bveto\b[^;&\n]*\|\s*xargs\s+(-\S+\s+)*kill\b|^(python3?|pip3?|uv|pipx|poetry|conda|brew)\b[^;&\n]*\b(uninstall|remove)\b[^;&\n]*\bveto(-ai)?\b|\bveto\s+setup\b[^;&\n]*--remove|\bveto\s+watch\s+on\b|\bveto\s+log\s+off\b", re.I)
 VALUED = {"-o", "--push-option", "--receive-pack", "--exec", "--repo"}
 
 
 def paths() -> list:
-    return [p for p in ("/etc/veto/rules.json", os.path.expanduser("~/.veto/rules.json"), os.environ.get("VETO_RULES")) if p]
+    return [p for p in (plat.ADMIN + "/rules.json", os.path.expanduser("~/.veto/rules.json"), os.environ.get("VETO_RULES")) if p]
 
 
 def load() -> tuple:
@@ -36,7 +37,7 @@ def load() -> tuple:
     for p in paths():
         if not os.path.exists(p): continue
         try:
-            for r in json.load(open(p))["rules"]:
+            for r in json.load(open(p, encoding="utf-8-sig"))["rules"]:
                 kinds = [k for k in KINDS if k in r]
                 if r.get("do") not in RANK or not kinds or set(r) - set(KINDS) - {"name", "do"}: raise ValueError(f"rule {r.get('name') or r}: needs \"do\" (block or ask) and one of {', '.join(KINDS)}")
                 rules.append({"name": r.get("name") or f"{kinds[0]} {r[kinds[0]]}", "do": r["do"], **{k: [r[k]] if isinstance(r[k], str) else [str(x) for x in r[k]] for k in kinds}})
@@ -49,9 +50,9 @@ def _branch(cwd):
     while True:
         g = os.path.join(d, ".git")
         try:
-            if os.path.isfile(g): g = os.path.join(d, open(g).read().split("gitdir:", 1)[1].strip())
+            if os.path.isfile(g): g = os.path.join(d, open(g, encoding="utf-8").read().split("gitdir:", 1)[1].strip())
             if os.path.isdir(g):
-                h = open(os.path.join(g, "HEAD")).read().strip()
+                h = open(os.path.join(g, "HEAD"), encoding="utf-8").read().strip()
                 return h[16:] if h.startswith("ref: refs/heads/") else None
         except (OSError, IndexError): return None
         if d == os.path.dirname(d): return None
@@ -87,8 +88,8 @@ def _says(cmd: list, pattern: str) -> bool:
 
 
 def _file(path: str, pats: list, cwd) -> bool:
-    full = os.path.normpath(os.path.join(cwd or "", os.path.expanduser(path)))
-    return any(fnmatch.fnmatch(full, q) or fnmatch.fnmatch(full, "*/" + q) or (q.endswith("/*") and (full + "/x").endswith("/" + q[:-1] + "x")) for q in (os.path.expanduser(p) for p in pats))
+    full = plat.full(path, cwd)
+    return any(fnmatch.fnmatch(full, q) or fnmatch.fnmatch(full, "*/" + q) or (q.endswith("/*") and (full + "/x").endswith("/" + q[:-1] + "x")) for q in (plat.slashes(os.path.expanduser(p)) for p in pats))
 
 
 def _hit(r: dict, a: Action, texts: list) -> str | None:
@@ -106,7 +107,7 @@ def _hit(r: dict, a: Action, texts: list) -> str | None:
                 if _file(t, r["files"], cwd): return f"writes {t}{at}"
         for cmd in c.commands:
             if not cmd: continue
-            if cmd[0] in ("cd", "pushd") and len(cmd) > 1: cwd = os.path.normpath(os.path.join(cwd or "", os.path.expanduser(cmd[1]))); continue
+            if cmd[0] in ("cd", "pushd") and len(cmd) > 1: cwd = plat.full(cmd[1], cwd); continue
             if "command" in r and any(_says(cmd, p) for p in r["command"]): return f"runs {' '.join(cmd)[:80]}{at}"
             if "files" in r:
                 f = next((x for x in cmd[1:] if not x.startswith("-") and _file(x, r["files"], cwd)), None)
@@ -121,18 +122,22 @@ def _hit(r: dict, a: Action, texts: list) -> str | None:
 def switches_off(a: Action) -> bool:
     """True when an action could turn Veto itself off: stop it, uninstall it, or change the files that switch it on. Reading them is fine.
     Code that hides the file name can still get past; settings only an administrator can write are the full answer."""
-    if a.tool in ("edit", "write"): return bool(a.file and SWITCH.search(os.path.normpath(os.path.join(a.cwd or "", os.path.expanduser(a.file)))))
+    if a.tool in ("edit", "write"): return bool(a.file and SWITCH.search(plat.full(a.file, a.cwd).replace("\\", "/")))
     if a.tool != "bash" or not a.command: return False
     flat = re.sub(r"['\"\\\\]", "", a.command)
     if not re.search(r"veto|settings|hooks|managed|config\.toml|\.(claude|codex|gemini|cursor|copilot)\b", flat, re.I): return False
+    slashed = a.command.replace("\\", "/")
+    if SWITCH.search(slashed) and not SWITCH.search(a.command):       # a Windows path, such as $env:USERPROFILE\.claude\settings.json
+        from .windows import split
+        if any(w and any(SWITCH.search(x.replace("\\", "/")) for x in w) and (w[0].lower() not in LOOK or any(x.startswith(">") or x.endswith(">") for x in w)) for w, _ in split(a.command)): return True
     c = canonicalize(a.command); said = [" ".join(x) for x in c.commands if x]
-    if any(STOP.search(t) and t.split()[0] not in LOOK for t in said) or (STOP.search(flat) and re.search(r"\bkill\b", flat) and any(x and x[0] in ("kill", "xargs") for x in c.commands)): return True
+    if any(STOP.search(t) and t.split()[0].lower() not in LOOK for t in said) or (STOP.search(flat) and re.search(r"\bkill\b", flat) and any(x and x[0] in ("kill", "xargs") for x in c.commands)): return True
     cwd = a.cwd or ""; named = False
-    full = lambda t: os.path.normpath(os.path.join(cwd, os.path.expanduser(t)))
+    full = lambda t: plat.full(t, cwd)
     for x in c.commands:
         if not x: continue
         if x[0] in ("cd", "pushd") and len(x) > 1: cwd = full(x[1]); continue
-        if x[0] in LOOK or (x[0] == "sed" and "-n" in x and not any(t.startswith("-i") for t in x)): named = named or any(SWITCH.search(t) for t in x[1:]); continue
+        if x[0].lower() in LOOK or (x[0] == "sed" and "-n" in x and not any(t.startswith("-i") for t in x)): named = named or any(SWITCH.search(t) for t in x[1:]); continue
         if any(SWITCH.search(t) or (not t.startswith("-") and len(t) < 300 and "\n" not in t and SWITCH.search(full(t) + ("/" if t.rstrip("/").endswith(".veto") else ""))) for t in x[1:]): return True
     return any(SWITCH.search(full(t)) for _, t in c.redirects) or (not named and bool(SWITCH.search(flat)) and bool(re.search(r"\b(python3?|node|ruby|perl|osascript)\b", flat)))
 
@@ -144,7 +149,7 @@ def check(a: Action):
     off = ("ask", "this could switch Veto off or change its settings, so a person must decide") if switches_off(a) else None
     if not rules and not bad: return off
     own = " ".join(str(x) for x in (a.command, a.file, json.dumps(a.args) if a.args else "") if x).replace("'", "").replace('"', "").replace("\\", "")
-    if re.search(r"/etc/veto\b|\.veto/rules|VETO_RULES", own): return "block", "company rules can only be changed by a person, outside the agent"
+    if re.search(r"/etc/veto\b|Program Files/Veto\b|\.veto/rules|VETO_RULES", own + " " + " ".join(str(x) for x in (a.command, a.file) if x).replace("\\", "/")): return "block", "company rules can only be changed by a person, outside the agent"
     worst = ("ask", "the company rules file has a mistake, so a person must decide: " + bad[0]) if bad else off
     texts = [("", "shell", a.command)] if a.tool == "bash" and a.command else [("", "text", a.command)] if a.command else []
     if a.tool == "bash": texts += [t for t in opened(a) if t[1] != "binary"]

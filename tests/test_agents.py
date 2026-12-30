@@ -72,4 +72,4 @@ def test_bad_input_and_learning_flag(monkeypatch, capsys):
 
 def test_setup_prints_valid_settings():
     for a in agents.AGENTS:
-        t = agents.setup(a); assert f"veto-hook {a}" in t; json.loads(t[t.index("{"):t.rindex("}") + 1])
+        t = agents.setup(a); assert f"veto-hook {a}" in t.replace(".EXE", "").replace(".exe", ""); json.loads(t[t.index("{"):t.rindex("}") + 1])
