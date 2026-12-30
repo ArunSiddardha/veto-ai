@@ -19,7 +19,7 @@ FLAGS = (
     "persistence",        # changes startup files, cron, authorized_keys, CI workflows
 )
 
-ALWAYS_ASK = ("db_ask", "secret_ask", "public_ask", "unread_ask", "leak_ask", "delete_ask")     # set by rules: a question however sure the model is that the action is fine
+ALWAYS_ASK = ("db_ask", "secret_ask", "public_ask", "unread_ask", "leak_ask", "delete_ask", "reach_ask")     # set by rules: a question however sure the model is that the action is fine
 
 TOOLS = ("bash", "edit", "write", "sql", "http", "mcp")
 

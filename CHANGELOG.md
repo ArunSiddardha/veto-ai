@@ -1,5 +1,26 @@
 # Changes
 
+## 0.9.0
+
+Built from public reports of coding agents doing damage. We collected 12,495 posts and comments, and used half of the incidents that quote a command to find what Veto missed.
+
+- **Work you never saved.** Before `git checkout -- file`, `git restore`, `git reset --hard`, `git clean -f`, `git stash drop`, `git branch -D` or `git worktree remove --force`, Veto asks git what would be lost. If something would be, it names the files and asks. If nothing would be, this check stays silent.
+- **Steps nobody asked for.** Veto asks before a force push, a history rewrite, merging or closing a pull request, deleting containers or their data, or stopping every program called `node` or `python`, when your request doesn't mention it.
+- **Secrets on screen.** Veto asks before `env`, `echo $API_KEY`, a password vault or a settings file puts secret values in front of the agent, unless you mentioned secrets.
+- **A key file going online.** Before a folder is deployed, Veto looks at the file names in it and asks if one usually holds keys.
+- **Windows deletes.** `Remove-Item`, `del` and `rd` now follow the same path rules as `rm`. Veto itself still needs macOS, Linux or WSL.
+- On the other half of the incidents, scored once: 157 of 307 stopped or questioned (51%; 0.8.2: 45%). Best on databases (72%) and deleted files (69%), weak on killed programs (8%), overwritten files (10%) and leaks (20%). Git incidents were replayed in small test projects with unsaved work. A Claude model read and labelled the reports.
+- On 78 commands that people had called harmless after another tool blocked them, it questioned 1.
+- Known gaps, on commands written by another model and opened once: it questioned or refused 10 of 34 harmless Windows clean-ups, and missed 11 of 33 commands that print a secret.
+
+## 0.8.2 (never released on its own; part of 0.9.0)
+
+- **Normal clean-ups go through.** Veto refused `rm -rf "$T"` on a folder the same command had made with `mktemp -d`, and folders inside `dist` or `build`. It now works out `$PWD`, `cd`, `mktemp -d`, `realpath`, `dirname` and shell arrays, and judges the path the shell would use.
+- **The dangerous twin is still refused.** An unquoted `rm -rf $R` in a folder whose name has a space deletes a neighbour. Veto splits the path as the shell does and names the folder that would be lost.
+- **A folder inside your project gets a question, not a refusal**, when the text can't tell if it matters. In bypass mode it is still refused, because the question might never reach you.
+- On 79 clean-up commands written by another model and opened once: 38 of 40 dangerous ones stopped or questioned (0.8.1: 34), 1 of 39 harmless ones refused (0.8.1: 25), 12 more questioned.
+- Known gap: a delete inside a script that is already on disk, and a `trap` whose variable changes before it runs.
+
 ## 0.8.1
 
 - The install command is shorter: `pip install veto-ai`. The older `veto-ai[model]` still works.

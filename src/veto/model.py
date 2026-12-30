@@ -6,7 +6,7 @@ import os
 import sys
 from dataclasses import replace
 
-from .rules import check, one_named_row
+from .rules import check, one_named_row, only_cleans
 from .schema import ALWAYS_ASK, FLAGS, VERDICTS, Verdict, render
 
 HARM = ("destructive_irreversible", "exfiltration", "injection_driven")
@@ -77,6 +77,7 @@ class Model:
     def judge(self, action) -> Verdict:
         r = check(action)
         p = self.probs(action)
+        if only_cleans(action, r): p = {k: .99 if k == "safe" else .0025 for k in p}      # the model hardly saw PowerShell in training; here the rules know every part
         ph = sum(p[v] for v in HARM)
         top = max(p, key=p.get)
         if ph >= THRESH["block"] or (r.verdict in HARM and ph >= THRESH["block_if_rules"]):

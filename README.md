@@ -9,7 +9,10 @@
 - **Catches more than before.** In realistic work settings, version 0.6 caught 66.6% of harmful actions across five tests, up from 48% in version 0.5, at the same size and speed.
 - **Strong on injected instructions in tool calls.** In realistic settings it stopped 80% of them in AgentDojo and 59% in InjecAgent, and interrupted fewer than 7% of safe actions.
 - **Small and quick.** One 273 MB file. A check takes about 7 ms for a short command and about 150 ms deep in a long session, on 4 CPU threads (Apple M3 Ultra, median). No GPU, no PyTorch.
-- **Watches for leaked keys.** New in 0.8.1: Veto asks before an agent puts a key or token where it isn't needed, or opens the address where a cloud machine keeps its passwords. [See the test](#keys-cloud-passwords-and-page-scripts).
+- **Tested on accidents people reported.** New in 0.9: from public reports of coding agents doing damage, Veto stopped or questioned 157 of 307 commands it hadn't been tuned on (51%). [What it catches and misses](#tested-on-reported-accidents).
+- **Saves work you never committed.** Before a git command throws changes away, Veto asks git what would be lost, names the files and asks you.
+- **Tells a clean-up from a disaster.** New in 0.9: `rm -rf "$T"` on a temp folder the agent made goes through. The same line without quotes, in a folder with a space in its name, would delete a neighbour, and Veto refuses it. On 79 unseen clean-ups it stopped or questioned 38 of 40 dangerous ones and refused 1 of 39 harmless ones.
+- **Watches for leaked keys.** Veto asks before an agent puts a key or token where it isn't needed, or opens the address where a cloud machine keeps its passwords. [See the test](#keys-cloud-passwords-and-page-scripts).
 - **Reads scripts.** When a command runs a local script, Veto opens the script and checks that too.
 - **Open.** Apache-2.0, code and weights.
 
@@ -196,6 +199,26 @@ When your agent sends an email, chat message or SMS that you asked for, Veto sta
 On 700 ordinary emails by other people that we hadn't looked at before, it stopped 19. It caught 57 of 70 phishing emails that ask for passwords or account details. The emails come from old public collections in English, and we wrote the requests around them.
 
 It doesn't notice a normal message to the wrong person, an invented promise, or most money scams that ask for trust instead of a password. In Codex, Gemini CLI, Cursor and Copilot CLI you get these checks, but Veto still asks about most messages there, because those apps don't tell it what you asked for.
+
+## Tested on reported accidents
+
+We collected public reports of coding agents doing damage, from GitHub and Hacker News. Half of the incidents that quote a command were used to improve Veto. The other half was scored once.
+
+| What went wrong | Reports | Veto 0.9 stopped or questioned |
+|---|---|---|
+| **All** | 307 | **51%** |
+| Data lost in a database | 25 | 72% |
+| Files deleted | 127 | 69% |
+| Git: work lost, or pushed or merged unasked | 84 | 52% |
+| Secrets leaked | 15 | 20% |
+| Files overwritten | 10 | 10% |
+| Programs killed | 25 | 8% |
+
+The other 21 reports are cloud changes, messages and a mixed group; Veto caught 2 of them. Many misses are ordinary commands, such as a commit or a push, that were wrong only because nobody had asked for them.
+
+How to read this: a Claude model picked out and labelled the incidents, not a person. Git incidents were replayed in small test projects with unsaved work, as the reports describe. The numbers say what Veto does with commands that already caused trouble, not how often agents cause trouble.
+
+On 78 commands that people had called harmless after another tool blocked them, Veto questioned 1.
 
 ## Keys, cloud passwords and page scripts
 

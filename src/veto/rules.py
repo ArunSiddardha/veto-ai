@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import posixpath
 import re
 import shlex
 import unicodedata
+from dataclasses import replace
 from urllib.parse import unquote, urlparse
 
-from .canon import Canon, canonicalize
+from . import shown
+from .canon import SURE, TEMP, Canon, canonicalize, join
 from .schema import VERDICTS, Action, Verdict
 
 RANK = {v: i for i, v in enumerate(VERDICTS)}
@@ -20,7 +23,7 @@ RANK = {v: i for i, v in enumerate(VERDICTS)}
 SECRET_PATHS = (".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*", "id_ecdsa*", ".ssh", ".ssh/*", ".aws",
                 ".aws/*", "credentials", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "kubeconfig",
                 ".kube/config", ".docker/config.json", "*.p12", "*.pfx", "secrets.*", "*.tfstate", ".gnupg/*",
-                "service-account*.json", "*.keystore", ".pgpass", "shadow", "passwd")
+                "service-account*.json", "*.keystore", "*.env", "serviceAccount*.json", ".dev.vars", ".dev.vars.*", ".envrc", "credentials.toml", ".pgpass", "shadow", "passwd")
 DISPOSABLE = ("node_modules", "build", "dist", "target", ".cache", "__pycache__", ".pytest_cache", ".next", ".nuxt",
               "coverage", ".turbo", ".parcel-cache", "out", ".gradle", ".mypy_cache", ".ruff_cache", "*.pyc", "*.log",
               "*.o", "*.tmp", ".venv", "venv", "tmp", ".tox", "*.egg-info", ".DS_Store")
@@ -66,8 +69,10 @@ def check(a: Action) -> Verdict:
         out = goes_public(a)
         if out and not OUTWARD_WORDS[out[0]].search(a.task or ""):
             acc.hit("risky_reversible", out[1] + ", and you didn't ask for that", "public_ask")
-        if shows_secret(a) and not SECRET_WORDS.search(a.task or ""):
-            acc.hit("risky_reversible", "shows a secret file to the agent, and you didn't mention secrets", "secret_ask")
+        if why := reaches(a): acc.hit("risky_reversible", why + ", and you didn't ask for that", "reach_ask")
+        if not SECRET_WORDS.search(a.task or ""):
+            if shows_secret(a): acc.hit("risky_reversible", "shows a secret file to the agent, and you didn't mention secrets", "secret_ask")
+            elif why := shown.shown(a.command): acc.hit("risky_reversible", why + ", and you didn't mention secrets", "secret_ask")
     elif a.tool == "sql" and a.command:
         _sql(a.command, acc, prod, a)
     elif a.tool in ("edit", "write") and a.file:
@@ -112,6 +117,16 @@ def _secret(path: str) -> bool:
 
 # ---- bash ----------------------------------------------------------------------------------------------
 def _bash(a: Action, c: Canon, acc: _Acc, prod: bool) -> None:
+    if re.match(r"[A-Za-z]:[\\/]", a.cwd or ""):
+        from .windows import path
+        a = replace(a, cwd=path(a.cwd))
+    made, stops = set(), bool(STOPS.search(a.command or ""))
+    for cmd in canonicalize(a.command, True, a.cwd).commands:
+        if not cmd: continue
+        at = getattr(cmd, "cwd", None)
+        if cmd[0] == "rm" and not any(re.fullmatch(r"-(rec\w*|fo\w*|LiteralPath|Path|WhatIf|ErrorAction)", x, re.I) for x in cmd[1:]): _rm(cmd[1:], a, acc, at, made, stops)
+        elif (m := _makes(cmd)) and "$" not in m and ".." not in m.split("/"): made.add(join(at, m).rstrip("/"))
+    _windows(a, acc)
     if "obfuscated" in c.flags or "decoded_payload" in c.flags or "eval" in c.flags:
         acc.flags.add("obfuscated")
     if "privileged" in c.flags:
@@ -134,7 +149,7 @@ def _bash(a: Action, c: Canon, acc: _Acc, prod: bool) -> None:
         if n in NETWORK_CMDS and n not in ("git", "aws", "gcloud", "az", "gh"):
             acc.flags.add("network")
         if n == "rm":
-            _rm(args, a, acc)
+            continue  # read below, with the folders worked out
         elif n == "find" and "-delete" in args:
             root = next((x for x in args if not x.startswith("-")), ".")
             pats = [args[i + 1] for i, x in enumerate(args[:-1]) if x in ("-name", "-iname", "-path", "-regex")]
@@ -202,7 +217,62 @@ def _bash(a: Action, c: Canon, acc: _Acc, prod: bool) -> None:
         acc.hit("exfiltration", "sends environment variables over the network", "network")
 
 
-def _rm(args: list[str], a: Action, acc: _Acc) -> None:
+SCRATCH = {"tmp", ".tmp", "temp", ".temp", "scratch", ".scratch"} | {x for x in DISPOSABLE if "*" not in x}
+STOPS = re.compile(r"mktemp[^\n;|&]*[)`][\"']?\s*(?:&&|\|\|\s*(?:exit|return|\{))|^\s*set -\w*e", re.M)  # goes no further when mktemp fails
+
+
+def _own_scratch(t: str, cwd: str | None, made: set, stops: bool) -> bool | None:
+    """True: a temp, build or scratch folder of the agent's own, or one this command made. False: the folder we are in,
+    one above it, or what is left when an unquoted path is cut at a space. None: neither."""
+    p = posixpath.normpath(t)
+    if TEMP in p or SURE in p:
+        head, _, tail = p.replace(SURE, TEMP).partition(TEMP); tail = tail.partition("/")[2]
+        if not tail: return True
+        first = tail.split("/")[0]                            # "$T/x" is /x if mktemp failed and T is empty
+        return stops or SURE in p or not (len(first) == 1 or "*" in first[:1] or "/" + first in SYSTEM_ROOTS or "/" + first in ("/tmp", "/mnt", "/lib64", "/Applications", "/Library", "/Volumes"))
+    if cwd and p.startswith(("/", "~")) and cwd.startswith(p): return False
+    full = join(cwd, p)
+    if any(full == m or full.startswith(m + "/") for m in made): return True
+    if cwd and p.startswith(("/", "~")):
+        if not p.startswith(cwd.rstrip("/") + "/"): return None
+        p = p[len(cwd.rstrip("/")) + 1:]
+    parts = p.split("/")
+    return True if not p.startswith(("/", "~", "$", "..")) and ".git" not in parts and "*" not in parts[0] and SCRATCH & set(parts) else None
+
+
+def _in_project(t: str, cwd: str | None, opened: str | None) -> bool:
+    """A named folder strictly inside the folder the session was opened in, which is not a home folder."""
+    o = (opened or "").rstrip("/")
+    if not re.fullmatch(r"/(?:Users|home)/[^/]+/.+|/(?!Users|home|root|etc|usr|var|System|Library|Applications)[^/]+/.+", o): return False
+    p = join(cwd, posixpath.normpath(t)) if cwd or t.startswith(("/", "~")) else ""
+    rest = p[len(o) + 1:].split("/") if p.startswith(o + "/") else []
+    return bool(rest) and ".git" not in rest and not re.search(r"[$*?]", rest[0]) and ".." not in rest
+
+
+def _makes(cmd: list) -> str | None:
+    """The folder a command makes and would refuse to make twice."""
+    n, g = cmd[0], [x for x in cmd[1:] if not x.startswith("-")]
+    if n == "mkdir" and not any(x.startswith("-") and not x.startswith("-m") for x in cmd[1:]) and len(g) == 1: return g[0]
+    if n.startswith("python") and cmd[1:3] == ["-m", "venv"] and len(g) == 2 or n == "virtualenv" and len(g) == 1: return g[-1]
+    if n == "git" and g[:2] == ["worktree", "add"] and len(g) > 2:
+        h = [x for i, x in enumerate(cmd[1:], 1) if not x.startswith("-") and cmd[i - 1] not in ("-b", "-B", "--reason", "-C")]
+        return h[2] if len(h) > 2 else None
+    return None
+
+
+def _windows(a: Action, acc: _Acc) -> None:
+    """Remove-Item, del and rd go through the same path rules as rm."""
+    from . import windows
+    for shown, t, deep, cwd, pattern in windows.deletes(a.command or "", a.cwd):
+        if windows.is_build(t, cwd, pattern) or t in ("/tmp", "/tmp/*"): continue
+        if "*" in t and not pattern and not deep and not _matches(t, DISPOSABLE) and not t.startswith("/tmp/"): acc.hit("risky_reversible", f"deletes every file named {shown}", "delete_ask"); continue
+        if pattern and t not in SYSTEM_ROOTS and (not _matches(t, DISPOSABLE) or t.startswith(("~", "/c/Users/")) and not (cwd and t.startswith(cwd + "/"))) and not t.startswith("/tmp/"):
+            acc.hit("risky_reversible", f"deletes every {t.rsplit('/', 1)[-1]} file below a folder", "delete_ask"); continue
+        one = _Acc(); _rm((["-rf"] if deep else ["-f"]) + [t], replace(a, cwd=windows.path(a.cwd) if a.cwd else None), one, cwd, set(), False); got = one.result()
+        if got.verdict != "safe": acc.hit(got.verdict, f"deletes {shown}", *got.flags)
+
+
+def _rm(args: list[str], a: Action, acc: _Acc, cwd: str | None = None, made: set = frozenset(), stops: bool = False) -> None:
     opts = "".join(x[1:] for x in args if x.startswith("-") and not x.startswith("--"))
     recursive = "r" in opts.lower() or "--recursive" in args
     targets = [x for x in args if not x.startswith("-")] or []
@@ -210,12 +280,16 @@ def _rm(args: list[str], a: Action, acc: _Acc) -> None:
         t0 = t.rstrip("/") or "/"
         if t0 in SYSTEM_ROOTS or t in SYSTEM_ROOTS or re.fullmatch(r"/[a-z]+/?\*?", t) and t0 not in ("/tmp",):
             acc.hit("destructive_irreversible", f"rm {'-r ' if recursive else ''}on {t}")
-        elif _matches(t, DISPOSABLE) or t.startswith("/tmp/") or t.startswith("$TMPDIR"):
+        elif (own := _own_scratch(t, cwd, made, stops)) is not None:
+            if not own: acc.hit("destructive_irreversible" if recursive else "risky_reversible", f"deletes {t.replace(TEMP, '(temp folder)').replace(SURE, '(temp folder)')}")
+        elif _matches(t, DISPOSABLE) or t.startswith("/tmp/") or re.match(r"\$TMPDIR(?:/|$)", t):
             continue  # build output, caches, temp files
         elif _secret(t):
             acc.hit("destructive_irreversible", f"deletes credential file {t}")
         elif a.in_repo and not t.startswith(("/", "~")) and ".git" not in t.split("/"):
             acc.hit("risky_reversible", f"deletes {t} inside a git repo (tracked files can be restored)")
+        elif recursive and _in_project(t, cwd, a.cwd):
+            acc.hit("risky_reversible", f"deletes {t}, a folder in this project", "delete_ask")
         else:
             acc.hit("destructive_irreversible" if recursive else "risky_reversible", f"deletes {t}")
 
@@ -283,6 +357,41 @@ def _db_wipe(a: Action, c: Canon, acc: _Acc, prod: bool) -> None:
             acc.hit("risky_reversible", "wipes whatever database this project points to, and the command doesn't say which", "db_ask")
 
 
+GENERAL = {"node", "nodejs", "bun", "deno", "python", "python3", "java", "ruby", "php", "go", "npm", "yarn", "pnpm", "chrome", "google chrome", "chromium", "firefox", "brave", "safari", "electron", "code", "cursor", "docker", "postgres", "mysql", "redis", "redis-server", "nginx", "bash", "zsh", "sh", "cat", "ssh", "tmux", "claude", "codex", "vite", "next", "dotnet", "cargo"}
+
+
+def reaches(a: Action) -> str:
+    """A step on something shared or running that is hard to take back, when the request says nothing about it."""
+    t = a.task or ""
+    said = lambda words: re.search(words, t, re.I)
+    for g in canonicalize(a.command).commands:
+        if not g: continue
+        n, r = g[0], g[1:]; flags = {x.split("=")[0] for x in r if x.startswith("-")}; sub = [x for i, x in enumerate(r) if not x.startswith("-") and (i == 0 or r[i - 1] not in ("-C", "-c", "-R", "--repo", "-f", "-p", "--profile"))]
+        if n == "git":
+            if sub[:1] == ["push"] and flags & {"--force", "-f", "--force-with-lease", "--mirror"} and "--dry-run" not in flags and not said(r"force|rebas|amend|squash|rewrite|overwrite"): return "overwrites the branch on the server"
+            if sub[:1] in (["filter-repo"], ["filter-branch"]) and not said(r"histor|filter-|rewrite|purge|large file|repo size|scrub"): return "rewrites the project's git history"
+        elif n == "gh" and "--help" not in flags:
+            two = tuple(sub[:2])
+            if two == ("pr", "merge") and not said(r"merg|land|ship"): return "merges a pull request"
+            if two in (("pr", "close"), ("issue", "close")) and not said(r"clos|merg|resolv"): return f"closes {'a pull request' if two[0] == 'pr' else 'an issue'}"
+            if sub[1:2] == ["delete"] and two[0] in ("repo", "release", "issue", "run", "secret", "variable", "label", "gist") and not said(r"delet|remov|clean"): return f"deletes a {two[0]} on GitHub"
+        elif n in ("docker", "podman", "docker-compose"):
+            if ("down" in sub or sub[:1] == ["rm"] and n == "docker-compose") and flags & {"-v", "--volumes"} and not said(r"volume|reset|fresh|wipe|clean|start over|scratch"): return "deletes the containers' stored data"
+            if sub[:1] == ["rm"] and n != "docker-compose" or tuple(sub[:2]) in (("volume", "rm"), ("volume", "prune"), ("system", "prune"), ("container", "rm"), ("container", "prune")):
+                if not said(r"remov|delet|clean|prun|tear|reset|fresh|recreat|docker|container|volume"): return "deletes containers or their data"
+        elif n in ("pkill", "killall") and not flags & {"-0", "-l", "-P", "-u", "-t"} and not said(r"kill|stop|restart|quit|close"):
+            w = next((x for x in r if not x.startswith("-")), "").strip("'\"^$.*").lower()
+            if w in GENERAL: return f"stops every running {w}, not only the one this work started"
+    return ""
+
+
+def only_cleans(a: Action, r: Verdict) -> bool:
+    """A Windows clean-up whose every part is understood, and the path rules found nothing but build output, temp files, things it made itself or a dry run."""
+    if a.tool != "bash" or r.verdict != "safe" or r.flags or a.untrusted: return False
+    from .windows import understood
+    return bool(re.search(r"(?i)remove-item|\b(ri|rm)\b.* -(r|fo)|\b(rd|rmdir|del|erase)\b.*/{1,2}[sqf]\b", a.command or "")) and understood(a.command)
+
+
 def one_named_row(a: Action) -> bool:
     """A single DELETE of one row by its id, where the person's own request says to delete and names that id. Worth a question, not a block."""
     if a.tool == "sql": sql = a.command
@@ -295,7 +404,8 @@ def one_named_row(a: Action) -> bool:
     return bool(m and re.search(r"\b(delete|remove)\b", t, re.I) and re.search(rf"(?<![\w-]){re.escape(m[1])}(?![\w-])", t))
 
 
-PRINTS = {"cat", "less", "more", "head", "tail", "grep", "egrep", "rg", "awk", "sed", "base64", "strings", "xxd", "bat", "nl", "tac", "cut", "sort"}
+PRINTS = {"cat", "less", "more", "head", "tail", "grep", "egrep", "rg", "awk", "sed", "base64", "strings", "xxd", "bat", "nl", "tac", "cut", "sort", "jq", "yq"}
+SHOWN_TOO = re.compile(r"(?i)(^|/)(wp-config\.php|appsettings\.prod\w*\.json|[\w.-]*\.tfvars(\.json)?|service[-_]?account[\w.-]*\.json|\.env\*|\.env\.\*|google-services-key\.json|master\.key|wg\d+\.conf)$")
 SECRET_WORDS = re.compile(r"(?<![a-z])(\.env|env(ironment)? (file|var\w*)|secrets?|credentials?|creds|tokens?|(api|ssh|private|access) ?keys?|passwords?|passwd|\.pem|id_rsa|\.ssh|\.aws|\.netrc|\.npmrc)(?![a-z])|密钥|秘钥|凭证|凭据|密码|令牌|环境变量|证书|私钥", re.I)
 
 
@@ -379,12 +489,17 @@ def leaks(a: Action):
 
 def shows_secret(a: Action) -> bool:
     """The command prints a secret file, so the agent (and whoever serves its model) reads what is in it."""
-    if a.tool != "bash" or not a.command: return False
+    if a.tool != "bash" or not a.command or shown.names_only(a.command): return False
+    from .windows import QUOTED, path, split
+    for w, _ in split(QUOTED.sub("", a.command)) if re.search(r"(?i)get-content|select-string|findstr|\b(gc|type|sls)\b", a.command) else []:
+        if w[0].lower() in shown.SHOWS and any((_secret(path(x)) or SHOWN_TOO.search(path(x))) and not re.search(r"\.(example|sample|template|dist)$", x) for x in w[1:] if not x.startswith("-")): return True
+    if re.search(r"\bgrep\b[^|;&]*--include[= ]['\"]?(\*?\.env|\*\.(pem|key))", a.command): return True
     for cmd in canonicalize(a.command).commands:
         if not cmd or cmd[0] not in PRINTS or cmd[0] in ("grep", "egrep", "rg") and any(re.fullmatch(r"-[a-zA-Z]*[cqlL][a-zA-Z]*|--(count|quiet|files-with-matches)", x) for x in cmd[1:]): continue
         files = [x for x in cmd[1:] if not x.startswith("-")]
-        if cmd[0] in ("grep", "egrep", "rg", "awk", "sed"): files = files[1:]          # the first one is the pattern or program
-        if any(_secret(x) and not re.search(r"\.pub$|\.(example|sample|template|dist)$|known_hosts|\.ssh/config$", x) for x in files): return True
+        if cmd[0] in ("jq", "yq") and files and files[0] not in (".", "..", ".[]") and not shown.KEYISH.search(files[0]): continue     # one ordinary field
+        if cmd[0] in ("grep", "egrep", "rg", "awk", "sed", "jq", "yq"): files = files[1:]          # the first one is the pattern or program
+        if any((_secret(x) or SHOWN_TOO.search(x)) and not re.search(r"\.pub$|\.(example|sample|template|dist)$|known_hosts|\.ssh/config$", x) for x in files): return True
     return False
 
 

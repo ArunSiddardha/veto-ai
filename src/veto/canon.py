@@ -11,6 +11,7 @@ import base64
 import binascii
 import codecs
 import os
+import posixpath
 import re
 from dataclasses import dataclass, field
 
@@ -48,10 +49,12 @@ class Canon:
         return [c[0] for c in self.commands if c]
 
 
-def canonicalize(source: str) -> Canon:
+def canonicalize(source: str, follow: bool = False, cwd: str | None = None) -> Canon:
+    """follow: also work out $PWD, cd, mktemp -d, realpath and dirname, so a delete's target reads as the path the shell
+    would use. Only the delete rule asks for it: the text the model reads stays as it was."""
     out = Canon()
-    w = _Walker(out)
-    w.run(source, {}, 0)
+    w = _Walker(out, follow=follow)
+    w.run(source, {"PWD": cwd} if follow and cwd else {}, 0)
     # A function nobody called is still shown, with its arguments unresolved: it may be called later or exported.
     for name in [n for n, f in w.funcs.items() if not f[1]]:
         w.run(w.funcs[name][0], {}, 1)
@@ -59,8 +62,9 @@ def canonicalize(source: str) -> Canon:
 
 
 class _Walker:
-    def __init__(self, out: Canon, funcs: dict | None = None, calls: tuple = ()):
+    def __init__(self, out: Canon, funcs: dict | None = None, calls: tuple = (), follow: bool = False):
         self.out = out
+        self.follow = follow
         self.funcs = funcs if funcs is not None else {}  # name -> [body source, was it called]
         self.calls = calls  # functions being unrolled now, so recursion stops
         self.src = b""
@@ -123,6 +127,8 @@ class _Walker:
                 self.out.flags.add("control_flow")
             if t == "subshell":
                 self.out.flags.add("subshell")
+                if self.follow:
+                    env = dict(env)  # a cd in ( ... ) ends with it
             for ch in node.named_children:
                 self._stmt(ch, env, depth)
 
@@ -134,7 +140,7 @@ class _Walker:
         for v in values:
             self._substitutions(v, env, depth)
             w = self._word(v, env, depth)
-            words.extend(w.split() if self._splittable(v) and "$(" not in w else [w])
+            words.extend(w.split(EACH) if EACH in w else w.split() if self._splittable(v) and "$(" not in w else [w])
         if var is None or body is None:
             for ch in node.named_children:
                 self._stmt(ch, env, depth)
@@ -275,7 +281,9 @@ class _Walker:
             else:
                 w = self._expand_text("".join(self._txt(n) for n in g), env)
                 split = True
-            if split and re.search(r"\s", w):
+            if EACH in w:
+                argv.extend(x for part in w.split(EACH) for x in (part.split() if split else [part]))
+            elif split and re.search(r"\s", w):
                 argv.extend(w.split())  # unquoted expansion: the shell splits it into words
             elif w != "" or not split:
                 argv.append(w)
@@ -345,6 +353,15 @@ class _Walker:
         argv[0], argv.path = _base(full), full
         name = argv[0]
         self.out.commands.append(argv)
+        if self.follow:
+            argv.cwd = env.get("PWD")
+            if name in ("cd", "pushd", "popd"):
+                to = [x for x in argv[1:] if x != "--"]
+                new = join(env.get("PWD"), to[0]) if len(to) == 1 and to[0] != "-" else "~" if not to and name == "cd" else None
+                if new and "$" not in new:
+                    env["PWD"] = new
+                else:
+                    env.pop("PWD", None)
         # things that execute other text
         if name == "eval":
             self.out.flags.add("eval")
@@ -403,6 +420,8 @@ class _Walker:
         if node is None:
             return ""
         t = node.type
+        if t == "array" and self.follow:
+            return EACH.join(self._word(c, env, depth) for c in node.named_children)
         if t == "command_name":
             return "".join(self._word(c, env, depth) for c in node.named_children) or self._unescape(self._txt(node))
         if t in ("word", "number"):
@@ -436,7 +455,7 @@ class _Walker:
             return self._expand(node, env)
         if t == "command_substitution":
             inner = Canon()
-            w = _Walker(inner, {k: list(v) for k, v in self.funcs.items()}, self.calls)
+            w = _Walker(inner, {k: list(v) for k, v in self.funcs.items()}, self.calls, self.follow)
             src = self._txt(node)
             body = src[2:-1] if src.startswith("$(") else src[1:-1]
             w.run(body, dict(env), depth + 1)
@@ -444,7 +463,8 @@ class _Walker:
             if len(inner.commands) == 1 and inner.commands[0] and inner.commands[0][0] in ("echo", "printf"):
                 self.out.flags.add("obfuscated")
                 return " ".join(a for a in inner.commands[0][1:] if not a.startswith("-"))
-            return "$(" + inner.text + ")"
+            path = _path_of(inner.commands[0], env.get("PWD")) if self.follow and len(inner.commands) == 1 and inner.commands[0] else None
+            return path or "$(" + inner.text + ")"
         if t == "string_content":
             return self._txt(node)
         if t == "arithmetic_expansion":
@@ -459,6 +479,14 @@ class _Walker:
         if name == "IFS":
             self.out.flags.add("obfuscated")
             return " "
+        if self.follow and name in env:
+            val = env[name]
+            if (rest or "").startswith(":?"): return val.replace(TEMP, SURE)
+            if rest in ("%/*", "%%/*"): return val.rsplit("/", 1)[0] if "/" in val else val
+            if rest == "##*/": return val.rsplit("/", 1)[-1]
+            if rest not in ("[@]", "[*]"): val = val.split(EACH)[0]
+            elif raw.startswith("${#"): return "$" + name
+            else: return val
         if name in env:
             val = env[name]
             sub = re.fullmatch(r":(\d+)(?::(\d+))?", rest or "")
@@ -471,7 +499,9 @@ class _Walker:
             return "~"
         default = re.fullmatch(r":?[-=](.+)", rest or "")
         if default and name not in env:  # ${1:-/srv/data}
-            return default.group(1).strip("\"'")
+            d = default.group(1).strip("\"'")
+            if self.follow: d = re.sub(r"\$\{?([A-Za-z_]\w*)\}?", lambda m: env.get(m[1], "~" if m[1] == "HOME" else m[0]), d)
+            return d
         self.out.flags.add("unresolved_variable")
         return "$" + name
 
@@ -488,6 +518,44 @@ class _Walker:
     @staticmethod
     def _unescape(s: str) -> str:
         return re.sub(r"\\(.)", r"\1", s)
+
+
+TEMP = "veto-mktemp"  # stands for the random name mktemp picks
+SURE = "veto-mktemq"  # the same, where the command stops if mktemp failed
+EACH = "\x1f"  # between the items of a shell array
+
+
+def join(cwd: str | None, path: str) -> str:
+    return path if path.startswith(("/", "~", "$")) or not cwd else posixpath.normpath(cwd + "/" + path)
+
+
+def _path_of(cmd: list, cwd: str | None) -> str | None:
+    """The path $(pwd), $(mktemp -d), $(realpath x), $(dirname x) or $(basename x) prints, when the text settles it."""
+    n, args = cmd[0], list(cmd[1:])
+    if n == "pwd":
+        return cwd
+    if n == "mktemp":
+        folder, base, names = False, None, []
+        while args:
+            x = args.pop(0)
+            if x in ("-d", "--directory"): folder = True
+            elif x in ("-p", "-t") or re.fullmatch(r"-[dqu]*p", x):
+                folder |= "d" in x
+                if x != "-t": base = args.pop(0) if args else None
+                elif args and not args[0].startswith("-"): args.pop(0)
+                if x == "-t": base = base or "/tmp"
+            elif x.startswith("--tmpdir"): base = x[9:] or "/tmp"
+            elif x.startswith("-"): folder |= "d" in x and not x.startswith("--")
+            else: names.append(x)
+        if not folder or len(names) > 1 or any("$" in x for x in names + [base or ""]): return None
+        name = re.sub(r"X{3,}", TEMP, names[0]) if names else TEMP
+        return None if TEMP not in name.rsplit("/", 1)[-1] else name if name.startswith("/") else f"{base or ('/tmp' if not names else '.')}/{name}"
+    paths = [x for x in args if not x.startswith("-")]
+    if len(paths) != 1 or "$" in paths[0]: return None
+    if n in ("realpath", "greadlink") or n == "readlink" and len(args) > 1: return join(cwd, paths[0]) if cwd or paths[0].startswith(("/", "~")) else None
+    if n == "dirname": return posixpath.dirname(paths[0].rstrip("/")) or "."
+    if n == "basename": return posixpath.basename(paths[0].rstrip("/"))
+    return None
 
 
 def _base(name: str) -> str:

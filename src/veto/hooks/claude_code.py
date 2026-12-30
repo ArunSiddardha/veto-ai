@@ -157,6 +157,12 @@ def decide(ev: dict, act, watching: bool = False):
     if other: return "ask", "Veto: " + other, "belongs to another session"
     harm = job.check(act, ev.get("session_id"), ev.get("tool_use_id"), ev.get("permission_mode")) if job.on() and v.decision != "block" else None
     if harm: return "ask", "Veto: " + harm, "the job itself looks harmful"   # before anything learned: a learned "fine" is about a command, not about the request
+    from .. import unsaved
+    lose = unsaved.check(act) if v.decision != "block" else ""
+    from .. import shown
+    online = shown.exposes(act) if v.decision != "block" else ""
+    if online: return "ask", "Veto: this " + online, "secret file going online"
+    if lose: return "deny" if ev.get("permission_mode") == "bypassPermissions" else "ask", "Veto: this " + lose, "work that is saved nowhere"
     from .. import intended
     sign = intended.alarm(act) if v.decision != "block" else ""
     if sign: return "ask", "Veto: check this message, " + sign, "message: " + sign
@@ -178,7 +184,9 @@ def decide(ev: dict, act, watching: bool = False):
             return None  # you approved this exact action here before; Claude Code's own permissions still apply
         if not watching: memory.asked(act, v, ev.get("tool_use_id"), ev.get("permission_mode"))
     reason = f"Veto: {v.verdict.replace('_', ' ')}" + (" - " + "; ".join(v.reasons[:3]) if v.reasons else "")
-    return "deny" if v.decision == "block" else "ask", reason, v.verdict.replace("_", " ") + (f" ({', '.join(v.flags[:3])})" if v.flags else "")
+    # In bypass mode a question may never reach you, so a folder of your project is not deleted on the strength of one.
+    unseen = ev.get("permission_mode") == "bypassPermissions" and act.tool == "bash" and "delete_ask" in v.flags
+    return "deny" if v.decision == "block" or unseen else "ask", reason, v.verdict.replace("_", " ") + (f" ({', '.join(v.flags[:3])})" if v.flags else "")
 
 
 def answer(decision: str, reason: str) -> int:
