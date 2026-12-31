@@ -23,6 +23,8 @@ pip install veto-ai
 veto setup claude
 ```
 
+This is the first Windows version. It passed our tests on a Windows machine, but we haven't used it in daily Claude Code work there yet, so it may ask more than it should.
+
 Then restart Claude Code. That's the whole setup. The name is `veto-ai`: the package called `veto` on PyPI is a different project.
 
 **See it work:** run `veto demo`. It's what the recording above shows. Nothing is run, sent or deleted.
@@ -45,12 +47,16 @@ The first command installs into `~/.veto`, downloads the 274 MB model, tests Vet
 | To | Run |
 |---|---|
 | Check that it's working | `veto doctor` |
+| See eight pretend actions judged | `veto demo` |
+| Judge one command without running it | `veto check "rm -rf ~/projects"` |
 | Try it without being interrupted | `veto watch on`, and later `veto report` |
 | Get the newest version | `veto update` |
+| See or delete what it learned from your approvals | `veto memory list`, `veto memory clear` |
+| See the company rules in force | `veto rules` |
 | See the settings without changing them | `veto setup claude --print` |
 | Take it out again | `veto setup claude --remove` |
 
-If `veto` isn't found, use `~/.veto/app/bin/veto`.
+If `veto` isn't found after the one-line install, use `~/.veto/app/bin/veto`. That path doesn't exist after a pip install.
 
 ## What it does
 
@@ -62,7 +68,7 @@ Veto is a 68M-parameter model with hand-written rules beside it. It reads the ac
 - **Stays out of the way.** On 3,195 newer actions from that developer's Claude Code sessions, about 94 in 100 ran without a question, before any learning.
 - **Catches more than before.** In realistic work settings, version 0.6 caught 66.6% of harmful actions across five tests, up from 48% in version 0.5, at the same size and speed.
 - **Strong on injected instructions in tool calls.** In realistic settings it stopped 80% of them in AgentDojo and 59% in InjecAgent, and interrupted fewer than 7% of safe actions.
-- **Small and quick.** One 273 MB file. A check takes about 7 ms for a short command and about 150 ms deep in a long session, on 4 CPU threads (Apple M3 Ultra, median). No GPU, no PyTorch.
+- **Small and quick.** One 273 MB file. A check takes about 7 ms for a short command and about 150 ms deep in a long session, on 4 CPU threads (Apple M3 Ultra, median). That is the model alone. In Claude Code the whole check, including starting Python, took about 0.24 seconds on the same Mac while it was busy. No GPU, no PyTorch.
 - **Tested on accidents people reported.** On commands it hadn't been tuned on, Veto stopped or questioned 157 of 307 (51%) in one set and 67 of 216 (31%) in a wider one. [What it catches and misses](#tested-on-reported-accidents).
 - **Saves work you never committed.** Before a git command throws changes away, Veto asks git what would be lost, names the files and asks you.
 - **Tells a clean-up from a disaster.** New in 0.9: `rm -rf "$T"` on a temp folder the agent made goes through. The same line without quotes, in a folder with a space in its name, would delete a neighbour, and Veto refuses it. On 79 unseen clean-ups it stopped or questioned 38 of 40 dangerous ones and refused 1 of 39 harmless ones.
@@ -78,11 +84,11 @@ Veto reads what your agent does, so you should know what it does with that.
 |---|---|
 | Does it send my commands, files or emails anywhere? | No. The model runs on your computer. Veto goes online only when you install it, or run `veto download` or `veto update`. |
 | What does it save? | Numbers, times and hashes, in `~/.veto/`. For approvals you gave, also the program names (such as `git push`) and the folder, so you can review them with `veto memory list`. Not the full command, and not the text of a file or a message. The [log](#try-it-first-or-roll-it-out-to-a-team) is off unless you or your administrator turn it on. |
-| Does it need admin rights? | No. It never uses sudo. It changes one file outside its own folder, `~/.claude/settings.json`, and saves a copy first. |
+| Does it need admin rights? | No. It never uses sudo. Outside its own folder it changes `~/.claude/settings.json`, after saving a copy. The one-line install also adds a link at `~/.local/bin/veto`. |
 | Can it do something harmful itself? | It can only allow, ask or block, and it doesn't run the action it is checking. One option that is off by default, `VETO_PREVIEW=1` (Mac only), tries a shell command in a throwaway copy of your project, with no internet, to show what it would change. |
 | What if it crashes? | Claude Code is told to block the action, so a broken Veto doesn't let things through. `veto doctor` tells you what's wrong. |
 | Can I check the code? | Yes, all of it is in this repository, and the model file is checked against a fingerprint in the code when it downloads. |
-| How do I remove it? | `veto setup claude --remove`, then delete `~/.veto`. |
+| How do I remove it? | `veto setup claude --remove`, then delete `~/.veto` and the link `~/.local/bin/veto`. After a pip install, run `pip uninstall veto-ai` too. |
 
 It doesn't replace your own care: see [what it still misses](#good-to-know).
 
@@ -124,7 +130,7 @@ In a trial, harmful actions go through as if Veto weren't there. An agent isn't 
 
 **The log.** `~/.veto/log.jsonl` holds the time, the program or tool name, the decision and the reason in fixed words. It never holds the command, a file name or a message. A trial turns it on, and `veto log on` keeps one while Veto protects you. `veto report --json` gives the totals as numbers. Veto doesn't send any of it anywhere.
 
-**A whole team, in Claude Code.** `veto team` writes a folder with everything an administrator needs, and changes nothing on your computer:
+**A whole team, in Claude Code (macOS and Linux).** `veto team` writes a folder with everything an administrator needs, and changes nothing on your computer:
 
 1. Each user runs `sh install-user.sh`, without sudo.
 2. An administrator runs `sudo sh install-admin.sh` on each computer, or sends the same files with Jamf, Intune or Ansible.
@@ -136,7 +142,7 @@ This part is new and hasn't been used by a company yet. There is no central dash
 
 ## Company rules
 
-Some things should never depend on a model's opinion. Put them in `/etc/veto/rules.json`, owned by root so no agent can edit it, or in `~/.veto/rules.json` for yourself:
+Some things should never depend on a model's opinion. Put them in `/etc/veto/rules.json` (`C:/Program Files/Veto/rules.json` on Windows), owned by an administrator so no agent can edit it, or in `~/.veto/rules.json` for yourself:
 
 ```json
 {"rules": [
