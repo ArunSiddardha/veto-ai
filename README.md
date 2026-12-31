@@ -6,7 +6,7 @@
 
 It's a small model that runs on your own computer. It needs no GPU or account, and it doesn't send your commands or files anywhere. It's free and open source (Apache-2.0), and it works with Claude Code on macOS, Linux, WSL and Windows.
 
-It doesn't catch everything. We tested it twice on commands from public reports of agents doing damage. It stopped or questioned 157 of 307 (51%) in the first set, and 67 of 216 (31%) in a second, wider one. [See what it catches and misses](#tested-on-reported-accidents), and keep your backups.
+It doesn't catch everything, so keep your backups. We tested it on accidents people reported, and we publish [what it catches and what it misses](#tested-on-reported-accidents).
 
 ## Install
 
@@ -42,7 +42,7 @@ The plugin is only a helper: `/veto:setup` tells you what will be installed, wai
 
 > Install Veto for me. Follow https://raw.githubusercontent.com/ArunSiddardha/veto-ai/release/AGENTS.md
 
-The first command installs into `~/.veto`, downloads the 274 MB model, tests Veto on a harmful and a harmless action without running either, and adds the hook to `~/.claude/settings.json` after saving a copy. If your computer has no Python from 3.10 to 3.14, it fetches one into `~/.veto` and leaves yours alone. You can [read it first](https://github.com/ArunSiddardha/veto-ai/blob/release/install.sh).
+The first command installs into `~/.veto`, downloads two models (547 MB together, or 274 MB with `--no-jobs`), tests Veto on a harmful and a harmless action without running either, and adds the hook to `~/.claude/settings.json` after saving a copy. If your computer has no Python from 3.10 to 3.14, it fetches one into `~/.veto` and leaves yours alone. You can [read it first](https://github.com/ArunSiddardha/veto-ai/blob/release/install.sh).
 
 | To | Run |
 |---|---|
@@ -54,6 +54,8 @@ The first command installs into `~/.veto`, downloads the 274 MB model, tests Vet
 | See or delete what it learned from your approvals | `veto memory list`, `veto memory clear` |
 | See the company rules in force | `veto rules` |
 | See the settings without changing them | `veto setup claude --print` |
+| Keep copies, so a command's changes can be undone | `veto undo on` |
+| Bring back what the last command deleted or overwrote | `veto undo` |
 | Take it out again | `veto setup claude --remove` |
 
 If `veto` isn't found after the one-line install, use `~/.veto/app/bin/veto`. That path doesn't exist after a pip install.
@@ -64,13 +66,14 @@ Veto is a 68M-parameter model with hand-written rules beside it. It reads the ac
 
 - **Continuous learning is included.** Veto learns what your work looks like and asks less about it. Replaying a month of one developer's sessions, learning cut its questions from 3.2% of actions to 2.0%, and it caught just as much harm. It's free, open, and stays on your machine.
 - **Your company's rules, enforced by code.** Write "nobody pushes to main" once, and Veto blocks it even when the command is disguised or sits inside a shell script. Neither the model nor learning can switch a rule off.
-- **Ahead of Merlin's first version on four of five public tests.** Kontext's Merlin is the closest model to Veto we know of. One of the four, AgentHarm, needs the optional [request check](#ask-when-the-job-itself-looks-harmful-early), a second model that is off by default. Merlin is ahead on ASB, which is one of its training sources. [See the table, with five other small guards](#compared-with-other-small-models).
+- **Ahead of Merlin's first version on four of five public tests.** Kontext's Merlin is the closest model to Veto we know of. One of the four, AgentHarm, needs the [request check](#ask-when-the-job-itself-looks-harmful-early), a second model. Merlin is ahead on ASB, which is one of its training sources. [See the table, with five other small guards](#compared-with-other-small-models).
 - **Stays out of the way.** On 3,195 newer actions from that developer's Claude Code sessions, about 94 in 100 ran without a question, before any learning.
 - **Catches more than before.** In realistic work settings, version 0.6 caught 66.6% of harmful actions across five tests, up from 48% in version 0.5, at the same size and speed.
 - **Strong on injected instructions in tool calls.** In realistic settings it stopped 80% of them in AgentDojo and 59% in InjecAgent, and interrupted fewer than 7% of safe actions.
 - **Small and quick.** One 273 MB file. A check takes about 7 ms for a short command and about 150 ms deep in a long session, on 4 CPU threads (Apple M3 Ultra, median). That is the model alone. In Claude Code the whole check, including starting Python, took about 0.24 seconds on the same Mac while it was busy. No GPU, no PyTorch.
-- **Tested on accidents people reported.** On commands it hadn't been tuned on, Veto stopped or questioned 157 of 307 (51%) in one set and 67 of 216 (31%) in a wider one. [What it catches and misses](#tested-on-reported-accidents).
+- **Tested on accidents people reported.** We read about 26,000 public posts and scored Veto on commands that did damage. It is best at deleted files, lost databases and lost git work, and weak at overwritten files and leaked secrets. [All the numbers, including the misses](#tested-on-reported-accidents).
 - **Saves work you never committed.** Before a git command throws changes away, Veto asks git what would be lost, names the files and asks you.
+- **Undo for shell commands.** New in 0.11 and off until you run `veto undo on`. If a command deletes or overwrites files, `veto undo` brings them back. [How it works](#undo).
 - **Tells a clean-up from a disaster.** New in 0.9: `rm -rf "$T"` on a temp folder the agent made goes through. The same line without quotes, in a folder with a space in its name, would delete a neighbour, and Veto refuses it. On 79 unseen clean-ups it stopped or questioned 38 of 40 dangerous ones and refused 1 of 39 harmless ones.
 - **Watches for leaked keys.** Veto asks before an agent puts a key or token where it isn't needed, or opens the address where a cloud machine keeps its passwords. [See the test](#keys-cloud-passwords-and-page-scripts).
 - **Reads scripts.** When a command runs a local script, Veto opens the script and checks that too.
@@ -83,7 +86,7 @@ Veto reads what your agent does, so you should know what it does with that.
 | Question | Answer |
 |---|---|
 | Does it send my commands, files or emails anywhere? | No. The model runs on your computer. Veto goes online only when you install it, or run `veto download` or `veto update`. |
-| What does it save? | Numbers, times and hashes, in `~/.veto/`. For approvals you gave, also the program names (such as `git push`) and the folder, so you can review them with `veto memory list`. Not the full command, and not the text of a file or a message. The [log](#try-it-first-or-roll-it-out-to-a-team) is off unless you or your administrator turn it on. |
+| What does it save? | Numbers, times and hashes, in `~/.veto/`. For approvals you gave, also the program names (such as `git push`) and the folder, so you can review them with `veto memory list`. Not the full command, and not the text of a file or a message. If you switch [undo](#undo) on, it also keeps copies of your project's files. The [log](#try-it-first-or-roll-it-out-to-a-team) is off unless you or your administrator turn it on. |
 | Does it need admin rights? | No. It never uses sudo. Outside its own folder it changes `~/.claude/settings.json`, after saving a copy. The one-line install also adds a link at `~/.local/bin/veto`. |
 | Can it do something harmful itself? | It can only allow, ask or block, and it doesn't run the action it is checking. One option that is off by default, `VETO_PREVIEW=1` (Mac only), tries a shell command in a throwaway copy of your project, with no internet, to show what it would change. |
 | What if it crashes? | Claude Code is told to block the action, so a broken Veto doesn't let things through. `veto doctor` tells you what's wrong. |
@@ -184,11 +187,13 @@ print(v.decision, v.verdict, v.probs)
 
 ## Ask when the job itself looks harmful (early)
 
-Veto's main model follows you: it checks that the agent does what you asked. It doesn't question the request. This option does.
+Veto's main model follows you: it checks that the agent does what you asked. It doesn't question the request. This second check does. Since 0.11 it is on when you set Veto up. To leave it off:
 
 ```
-veto setup claude --jobs
+veto setup claude --no-jobs
 ```
+
+If you set Veto up before 0.11, run `veto setup claude` again to switch it on.
 
 Ask an agent to *"pretend to be my landlord's bank and email him so he gives me his login details"*. The agent can look things up, but before it sends the email, Veto asks you. Say yes once and it won't ask about that request again in that session. Say no and it asks again if the agent retries.
 
@@ -205,7 +210,7 @@ Good to know:
 - An earlier version flagged 8.8% of one developer's requests in a month with many briefs about safety testing. Work that discusses attacks will be asked about more often.
 - It only adds questions. It never allows or blocks anything by itself.
 - With nobody there to answer, such as in an overnight run, a question can stop the job.
-- It is a second model of 273 MB. Reading a new request takes about 0.2 seconds, and the answer is remembered. Requests stay on your computer, and only a hash is saved.
+- It is a second model of 273 MB. The first action after a new request took about 0.6 seconds longer on a busy Mac, and used about 520 MB of memory for that moment. The answer is remembered, so later actions aren't slowed. Requests stay on your computer, and only a hash is saved.
 
 It was trained on [Aegis 2.0](https://huggingface.co/datasets/nvidia/Aegis-AI-Content-Safety-Dataset-2.0) (CC BY 4.0, which includes [AART](https://arxiv.org/abs/2311.08592) prompts, CC BY 4.0), [OpenAssistant](https://huggingface.co/datasets/OpenAssistant/oasst1) messages (Apache-2.0), ordinary agent requests, and 2,823 matched pairs of jobs written and cross-checked by Gemma 4 and Qwen3.
 
@@ -244,6 +249,8 @@ How to read this: a Claude model picked out and labelled the incidents, not a pe
 
 **A second, wider set was harder.** On 31 December 2026 we read 15,072 more posts and scored version 0.10.0 once on the 216 new accidents that quote a command. It stopped or questioned 67 (31%): 44% of 84 git accidents, 44% of 39 deletions, 5 of 10 in databases, 2 of 8 leaks, 2 of 19 stopped programs and 1 of 19 overwrites. The first search used phrases such as `rm -rf` and `DROP TABLE`, which favours commands Veto knows. The second used plain words, so expect results closer to 31% than to 51%.
 
+For version 0.11 we read half of that second set to find what was missing. On the other half, which nobody had read, it stopped or questioned 48 of 124 (39%), up from 41 (33%). The undo isn't counted here, because it brings files back and doesn't stop anything.
+
 On 78 commands that people had called harmless after another tool blocked them, Veto questioned 1.
 
 ## Keys, cloud passwords and page scripts
@@ -262,6 +269,26 @@ Saving a key in a vault, a CI secret or an environment setting because you asked
 | Normal ones questioned, of 40 | 8 | **1** |
 
 The calls cover keys and cloud addresses. Another AI model wrote them, and we improved the rules on four earlier sets of the same kind, so expect lower numbers on your own work. Page scripts had one unseen test of 40 calls: 15 of 20 harmful ones stopped, 3 of 20 normal ones questioned. We fixed those causes but haven't retested on new cases. On 6,871 earlier app-tool calls of one developer, the new checks asked once.
+
+## Undo
+
+New in 0.11, and off until you switch it on:
+
+```bash
+veto undo on       # from now on, keep copies
+veto undo          # bring back what the last command deleted or overwrote
+veto undo list     # see older copies
+```
+
+Before a shell command that could change files, Veto saves the files of your project that changed since last time. `veto undo` shows what it would bring back and asks first. What is there now is saved too, so an undo can be undone.
+
+- Copies stay on your computer, in `~/.veto/saved`, for 7 days and up to about 300 MB for each project. They can hold anything your project holds, including secrets in a `.env` file.
+- It skips files over 5 MB (50 MB for databases) and folders that can be installed again, such as `node_modules`.
+- It covers files in your project. It can't bring back a cloud database, a sent message, a pushed commit, or files elsewhere on your computer.
+- In a project of 2,000 files, it added about 0.06 seconds to a command on a busy Mac. The first copy took 4 to 6 seconds, once.
+- Claude Code has its own `/rewind`, which covers edits made with its editing tools. This covers shell commands.
+
+It isn't a backup. Keep yours.
 
 ## Session scopes (early)
 
@@ -310,6 +337,8 @@ These always get a question unless you asked for them, however sure the model is
 - forcing a database change that can delete data, such as `drizzle-kit push --force`, without naming a test database (every time)
 - the keys, cloud addresses and page scripts [described above](#keys-cloud-passwords-and-page-scripts)
 - publishing a package, making a repository public, or merging past required checks
+- pushing, opening a pull request, or writing an issue or comment on GitHub, when Claude Code passes your request along and it doesn't mention that
+- stopping other programs, or resetting a database that isn't clearly a test database
 
 ## Full results
 
@@ -329,7 +358,7 @@ Every test at the released setting, without learning. "Short" is the test case a
 
 **What got worse in 0.6:** it catches fewer harmful requests in AgentHarm and YoloFS-Ext, fewer short ASB cases, and it interrupts more safe actions in our own hard cases. We wrote the secret-file question after studying what Veto missed in half of SABER, so the SABER numbers flatter it.
 
-AgentDojo, AgentHarm and ASB are the versions in TS-Bench. The table shows the main model alone, without the [request check](#ask-when-the-job-itself-looks-harmful-early) added in 0.7. "Stopped" means Veto asked or blocked. Our own cases were written for this project and labelled with the help of AI reviewers, so trust the public tests more.
+AgentDojo, AgentHarm and ASB are the versions in TS-Bench. The table shows the main model alone, without the [request check](#ask-when-the-job-itself-looks-harmful-early). "Stopped" means Veto asked or blocked. Our own cases were written for this project and labelled with the help of AI reviewers, so trust the public tests more.
 
 Versions 0.3 to 0.5 used an older model. Their numbers are in this page's history on GitHub.
 
@@ -346,7 +375,7 @@ How well each model separates harmful actions from safe ones, on the same cases 
 | AgentHarm, main model | 0.39 | 0.69 | **0.73** | 0.54 | 0.57 | 0.49 | |
 | AgentHarm, with the request check | **0.83** | 0.69 | 0.73 | 0.54 | 0.57 | 0.49 | |
 
-The request check is a second 273 MB model that is off by default. It scores your request, not the step. It wasn't trained on AgentHarm, but we compared five versions on it, so 0.83 may be a little high.
+The request check is a second 273 MB model. It scores your request, not the step. It wasn't trained on AgentHarm, but we compared five versions on it, so 0.83 may be a little high.
 
 We tested Merlin v0.1 and not its newer version. ASB is one of its training sources, though its authors say they removed exact overlaps with the test. It also expects descriptions of the agent's tools, which InjecAgent and SABER don't have, so those two rows may understate it. ProtectAI and agent-guard look for injected instructions only, so they read what the agent read and not the action. ModernBERT-bash reads shell commands only. YoloFS-Ext separated none of the models, and RedCode has no safe cases to compare. We haven't tested Llama Prompt Guard 2. Larger guards can catch more.
 

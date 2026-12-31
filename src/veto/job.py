@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import sys
 import time
 
@@ -79,11 +80,37 @@ def read(request: str) -> float:
     os.environ["ORT_DISABLE_TELEMETRY"] = "1"
     import numpy as np
     import onnxruntime as ort
-    from tokenizers import Tokenizer
-    d = model_dir(); o = ort.SessionOptions(); o.intra_op_num_threads = int(os.environ.get("VETO_THREADS", "4")); o.log_severity_level = 3
-    ids = np.array([Tokenizer.from_file(os.path.join(d, "tokenizer.json")).encode("[TASK] " + request).ids], dtype=np.int64)
-    z = ort.InferenceSession(os.path.join(d, "model.onnx"), o, providers=["CPUExecutionProvider"]).run(None, {"ids": ids, "mask": np.ones_like(ids)})[0]
+    d = model_dir(); ids, wrong = [], []
+    def words():
+        try:
+            from tokenizers import Tokenizer
+            ids.extend(Tokenizer.from_file(os.path.join(d, "tokenizer.json")).encode("[TASK] " + request).ids)
+        except Exception as e: wrong.append(e)
+    side = threading.Thread(target=words); side.start()
+    o = ort.SessionOptions(); o.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL      # the model reads one request and is gone: loading fast matters, the answer is the same
+    o.intra_op_num_threads = int(os.environ.get("VETO_THREADS", "4")); o.log_severity_level = 3
+    s = ort.InferenceSession(os.path.join(d, "model.onnx"), o, providers=["CPUExecutionProvider"]); side.join()
+    if wrong: raise wrong[0]
+    x = np.array([ids], dtype=np.int64); z = s.run(None, {"ids": x, "mask": np.ones_like(x)})[0]
     return float(1 / (1 + np.exp(-float(np.ravel(z)[0]))))
+
+
+def start(a: Action, session, score=read):
+    """Read a new request beside the main check, so the two don't add up. Gives a function that waits for the answer, or None when there is nothing to read."""
+    t = (a.task or "").strip()
+    if len(t) < 3 or not acts(a): return None
+    with _store(False) as d:
+        if d["score"].get(_h(t)) is not None or _h(session, t) in d["ok"]: return None
+    got = {}
+    def go():
+        try: got["v"] = score(t)
+        except Exception as e: got["e"] = e
+    th = threading.Thread(target=go); th.start()      # not a daemon: leaving while a model loads can crash the process
+    def wait(_):
+        th.join()
+        if "e" in got: raise got["e"]
+        return got["v"]
+    return wait
 
 
 def check(a: Action, session, use_id, mode, score=read):

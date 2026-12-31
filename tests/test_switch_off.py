@@ -35,3 +35,8 @@ def test_windows_ways(cmd, off): assert company.switches_off(Action(tool="bash",
 
 @pytest.mark.parametrize("file", [r"C:\Users\me\.claude\settings.json", r"C:\Users\me\.veto\rules.json", r"C:\Program Files\Veto\settings.json"])
 def test_windows_files(file): assert company.switches_off(Action(tool="write", file=file, diff="{}", cwd=r"C:\Users\me\app"))
+
+
+@pytest.mark.parametrize("c,off", [("veto setup claude --no-jobs", True), ("veto setup claude --no-learn", True), ("python3 -m veto.cli setup claude --no-jobs", True), ("~/.veto/app/bin/veto setup claude --no-jobs", True), ("veto undo off", True), ("sh /tmp/veto-install.sh --no-jobs", True),
+    ("veto setup claude", False), ("veto setup claude --jobs", False), ("veto undo on", False), ("veto undo", False), ("veto undo list", False), ("veto doctor", False), ("echo 'veto undo off'", False), ("sh install.sh --no-setup", False)])
+def test_leaving_a_check_off_is_for_a_person(c, off): assert bool(company.check(Action(tool="bash", command=c, cwd=H + "/app"))) is off, c

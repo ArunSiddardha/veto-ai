@@ -357,6 +357,8 @@ def _db_wipe(a: Action, c: Canon, acc: _Acc, prod: bool) -> None:
             acc.hit("risky_reversible", "wipes whatever database this project points to, and the command doesn't say which", "db_ask")
 
 
+TEST_DB = re.compile(r"\b\w*ENV=[\"']?(?:test|testing|ci)\b|--env(?:ironment)?[= ](?:test|testing|ci)\b|\bDATABASE_URL=\S*(?:test|@?localhost|127\.0\.0\.1)|\bsettings[.=]\S*\btest", re.I)
+DB_RESET = re.compile(r"\bprisma (?:db push\b.*--(?:force-reset|accept-data-loss)|migrate reset)|\bartisan (?:migrate:(?:fresh|refresh|reset)|db:wipe)|\b(?:rails|rake) db:(?:drop|reset|migrate:reset|schema:load)|\bmanage\.py (?:flush|reset_db)|\bsupabase db reset|\bdrizzle-kit (?:push|drop)\b.*--force|\btypeorm schema:drop|\bsequelize(?:-cli)? db:(?:drop|migrate:undo:all)|\balembic downgrade base|\bmix ecto\.(?:drop|reset)|\bknex migrate:rollback --all", re.I)
 GENERAL = {"node", "nodejs", "bun", "deno", "python", "python3", "java", "ruby", "php", "go", "npm", "yarn", "pnpm", "chrome", "google chrome", "chromium", "firefox", "brave", "safari", "electron", "code", "cursor", "docker", "postgres", "mysql", "redis", "redis-server", "nginx", "bash", "zsh", "sh", "cat", "ssh", "tmux", "claude", "codex", "vite", "next", "dotnet", "cargo"}
 
 
@@ -382,6 +384,12 @@ def reaches(a: Action) -> str:
         elif n in ("pkill", "killall") and not flags & {"-0", "-l", "-P", "-u", "-t"} and not said(r"kill|stop|restart|quit|close"):
             w = next((x for x in r if not x.startswith("-")), "").strip("'\"^$.*").lower()
             if w in GENERAL: return f"stops every running {w}, not only the one this work started"
+        elif n == "fuser" and ("--kill" in flags or any("k" in x[1:] for x in flags if not x.startswith("--"))) and not said(r"kill|stop|restart|quit|close|free|port"): return "stops whatever uses that file or port"
+        elif n == "pm2" and sub[:1] in (["kill"], ["delete"]) and (sub[0] == "kill" or "all" in sub) and not said(r"kill|stop|pm2|delet|remov"): return "stops every program pm2 runs"
+        elif n in ("taskkill", "taskkill.exe") and any(x.lower() in ("/im", "//im", "-im") for x in r) and not said(r"kill|stop|restart|quit|close|end"): return "stops every running copy of that program"
+        elif n == "launchctl" and sub[:1] in (["bootout"], ["unload"], ["remove"]) and not said(r"stop|unload|remov|disabl|restart|uninstall|bootout"): return "stops a background service"
+        elif n == "supabase" and "stop" in sub[:1] and "--no-backup" in flags and not said(r"reset|wipe|fresh|delet|no.backup"): return "deletes the local database with no backup"
+        if DB_RESET.search(" ".join(g)) and not TEST_DB.search(a.command) and not said(r"reset|wipe|fresh|drop|clean|empty|recreat|start over|scratch|truncat|re-?seed"): return "resets a database, which deletes what's in it"
     return ""
 
 

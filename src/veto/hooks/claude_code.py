@@ -122,7 +122,10 @@ def main() -> int:
         return 0  # never break the agent on a malformed event
     from .. import watch
     watching = watch.on(); act = None if ev.get("hook_event_name") == "PostToolUse" else to_action(ev)
+    from .. import keep
+    saving = keep.start(act) if act is not None else None       # beside the check, so you wait for the slower of the two, not for both
     said = decide(ev, act, watching)
+    if saving: saving.join(15)
     if act is not None and act.tool != "other" and (ev.get("session_id") or ev.get("veto_agent")) and watch.logs():      # `veto doctor` tries the hook without a session, and isn't logged
         d, why = (said[0], said[2]) if said else ("allow", ""); watch.record(act, "block" if d == "deny" else d, why, ev.get("veto_agent") or "claude", watching)
     if not said or (watching and said[2] not in HARD and not said[2].startswith("company rule")): return 0
@@ -155,13 +158,14 @@ def decide(ev: dict, act, watching: bool = False):
     from ..server import ask
     from ..lookin import judge_deep
     from ..schema import Verdict
+    reading = job.start(act, ev.get("session_id")) if job.on() else None
     d = ask(act, begin=True)
     v = Verdict(**{k: d[k] for k in ("verdict", "flags", "reasons", "source", "abstain") if k in d}) if d else (judge_deep(check, act) if os.environ.get("VETO_LOOK") != "0" else check(act))
     if own_rule and v.decision != "block":
         return "ask", "Veto: " + own_rule[1], "company rule"  # before anything learned gets a say
     other = sessions.check(act, ev.get("session_id"), ev.get("transcript_path")) if sessions.on() and v.decision != "block" else None
     if other: return "ask", "Veto: " + other, "belongs to another session"
-    harm = job.check(act, ev.get("session_id"), ev.get("tool_use_id"), ev.get("permission_mode")) if job.on() and v.decision != "block" else None
+    harm = job.check(act, ev.get("session_id"), ev.get("tool_use_id"), ev.get("permission_mode"), reading or job.read) if job.on() and v.decision != "block" else None
     if harm: return "ask", "Veto: " + harm, "the job itself looks harmful"   # before anything learned: a learned "fine" is about a command, not about the request
     from .. import unsaved
     lose = unsaved.check(act) if v.decision != "block" else ""
@@ -169,6 +173,12 @@ def decide(ev: dict, act, watching: bool = False):
     online = shown.exposes(act) if v.decision != "block" else ""
     if online: return "ask", "Veto: this " + online, "secret file going online"
     if lose: return "deny" if ev.get("permission_mode") == "bypassPermissions" else "ask", "Veto: this " + lose, "work that is saved nowhere"
+    from .. import standing
+    rule = standing.check(act) if standing.on() and v.decision != "block" else ""
+    if rule: return "ask", "Veto: " + rule, "against the written rules"
+    if v.decision == "allow":
+        extra = standing.unasked(act)
+        if extra: return "ask", "Veto: " + extra, "a step nobody asked for"
     from .. import intended
     sign = intended.alarm(act) if v.decision != "block" else ""
     if sign: return "ask", "Veto: check this message, " + sign, "message: " + sign

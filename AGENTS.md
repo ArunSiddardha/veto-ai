@@ -6,7 +6,7 @@ Veto is a small local model that checks each action a coding agent is about to t
 
 ## 1. Tell the user what will happen, and wait for a yes
 
-- It installs into `~/.veto` and downloads a 274 MB model from Hugging Face. With everything it needs, the folder is about 550 MB.
+- It installs into `~/.veto` and downloads two models from Hugging Face, 547 MB together. With everything it needs, the folder is about 825 MB. With `--no-jobs` in step 2 it leaves out the second model, which checks whether a request itself looks harmful (274 MB to download, about 550 MB in all).
 - If the computer has no Python from 3.10 to 3.14, it fetches one into `~/.veto` with [uv](https://astral.sh/uv), and downloads uv first if it's missing. The system Python isn't changed.
 - It links `veto` into `~/.local/bin`.
 - It adds a hook to `~/.claude/settings.json` and saves a copy of the old file next to it. Other settings stay as they are.
@@ -55,7 +55,8 @@ To see it judge, without running anything:
 
 - They must restart Claude Code before Veto is on. You can't do that for them.
 - Veto will sometimes ask or block. It also misses things: in realistic work it missed about a third of the harmful actions across our five main tests. They should keep backups, access limits and code review.
-- There is an optional second check: `~/.veto/app/bin/veto setup claude --jobs` fetches another 273 MB, and Veto then asks once when the job itself looks harmful. It is off by default. Mention it, and turn it on only if they want it.
+- A second check is on by default: Veto asks once when the request itself looks harmful. `~/.veto/app/bin/veto setup claude --no-jobs` leaves it off. Only the user may decide that.
+- There is an undo for files that commands delete or overwrite. It is off, because it keeps copies of project files in `~/.veto/saved`. Mention it, and run `~/.veto/app/bin/veto undo on` only if they want it.
 - To remove it, they run `~/.veto/app/bin/veto setup claude --remove` in their own terminal.
 
 ## Rules for you

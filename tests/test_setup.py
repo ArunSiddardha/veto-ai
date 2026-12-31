@@ -11,7 +11,7 @@ OTHER = {"model": "opus", "env": {"FOO": "1"}, "permissions": {"allow": ["Bash(l
 @pytest.fixture
 def home(monkeypatch, tmp_path):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / ".claude")); monkeypatch.setattr(setup, "hook_command", lambda: "/v/bin/veto-hook"); monkeypatch.setattr(setup, "hook_path", lambda: "/v/bin/veto-hook")
-    monkeypatch.setattr(setup, "model_ready", lambda: True); monkeypatch.setattr(setup, "try_hook", lambda c: []); monkeypatch.setattr(server, "start", lambda wait=0: True)
+    monkeypatch.setattr("veto.job.ready", lambda: True); monkeypatch.setattr(setup, "model_ready", lambda: True); monkeypatch.setattr(setup, "try_hook", lambda c: []); monkeypatch.setattr(server, "start", lambda wait=0: True)
     return tmp_path / ".claude" / "settings.json"
 
 
@@ -60,7 +60,7 @@ def test_a_linked_settings_file_stays_a_link_and_keeps_its_mode(home, tmp_path):
     setup.claude(); assert home.is_symlink() and "veto-hook" in real.read_text() and (os.name == "nt" or stat.S_IMODE(real.stat().st_mode) == 0o640)
 
 
-def test_no_learn(home): setup.claude(learn=False); c = json.loads(home.read_text()); assert "env" not in c and "PostToolUse" not in c["hooks"]
+def test_no_learn(home): setup.claude(learn=False, jobs=False); c = json.loads(home.read_text()); assert c["env"] == {"VETO_JOB": "0"} and "PostToolUse" not in c["hooks"]
 
 
 def test_an_agent_cannot_remove_it(home, monkeypatch):

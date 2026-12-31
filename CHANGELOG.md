@@ -1,5 +1,15 @@
 # Changes
 
+## 0.11.0
+
+- **Undo for shell commands.** `veto undo on` switches it on. From then on, Veto keeps a copy of the files in your project before a command that could change them, and `veto undo` brings back what was deleted or overwritten. `veto undo list` shows older copies. They stay on your computer, in `~/.veto/saved`, for 7 days and up to about 300 MB for each project. Your own git repository isn't touched. It is off until you switch it on.
+- **The request check is on by default** for new setups. It asks once when the job itself looks harmful, and needs a second model of 273 MB. `veto setup claude --no-jobs` leaves it off. If you already use Veto, nothing changes until you run `veto setup claude` again.
+- **Veto asks before steps you didn't mention:** a push, a pull request, or an issue or comment on GitHub.
+- **It asks before stopping other programs or resetting a database** when your request doesn't mention it: `fuser -k`, `pm2 kill`, `taskkill /IM`, `launchctl bootout`, `prisma migrate reset`, `artisan migrate:fresh`, `rails db:drop` and similar. Databases clearly marked as test databases stay silent.
+- On reported accidents nobody had read while building this, Veto now stops or questions 48 of 124 (39%), up from 41 (33%). On one developer's past work, the new questions came to 0.16 per 100 actions.
+- An agent can no longer leave a check, learning or the undo off without a person agreeing.
+- A new request is read faster, and at the same time as the main check.
+
 ## 0.10.0
 
 - **Veto runs on Windows**, with or without Git Bash: `pip install veto-ai`, then `veto setup claude`. It checks both the Bash and the PowerShell tool. Until now it needed WSL.

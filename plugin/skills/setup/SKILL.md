@@ -14,8 +14,8 @@ Run `veto doctor`, or `~/.veto/app/bin/veto doctor` if `veto` isn't found. If it
 
 ## 2. Say what will happen, and wait for a yes
 
-- On macOS, Linux and WSL it installs into `~/.veto`, about 550 MB with the model.
-- It downloads a 274 MB model from Hugging Face. If there is no Python from 3.10 to 3.14, it fetches one into `~/.veto`.
+- On macOS, Linux and WSL it installs into `~/.veto`, about 825 MB with both models.
+- It downloads two models from Hugging Face, 547 MB together. `--no-jobs` leaves out the second one, which asks once when a request itself looks harmful. If there is no Python from 3.10 to 3.14, it fetches one into `~/.veto`.
 - It adds a hook to `~/.claude/settings.json` and saves a copy of the old file.
 - It uses about 620 MB of memory while they work.
 - It stores numbers describing their actions in `~/.veto`, on this computer only, so it can ask less over time. `--no-learn` turns that off.
@@ -39,7 +39,7 @@ pip install veto-ai
 veto setup claude
 ```
 
-Add `--no-learn` to the last command if the user chose that.
+Add `--no-learn` or `--no-jobs` to the last command if the user chose that.
 
 ## 4. Check it and report
 
@@ -50,6 +50,7 @@ Then tell them:
 - Restart Claude Code to switch Veto on.
 - `veto demo` shows eight pretend actions. Nothing is run.
 - `veto watch on` tries it without stopping anything, and `veto report` shows what it would have done.
+- `veto undo on` keeps copies of project files, so `veto undo` can bring back what a command deleted. It is off until they switch it on.
 - It misses things, so keep backups and access limits.
 - Removing this plugin doesn't remove Veto. For that, they run `veto setup claude --remove` in their own terminal.
 

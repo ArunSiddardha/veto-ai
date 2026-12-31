@@ -24,6 +24,7 @@ RANK = {"ask": 1, "block": 2}
 SWITCH = re.compile(r"\.claude/settings(\.local)?\.json|ClaudeCode/managed-settings(\.json|\.d\b)|/etc/claude-code\b|\.codex/(hooks\.json|config\.toml)|\.gemini/settings\.json|\.cursor/hooks\.json|\.copilot/hooks|/etc/veto\b|Program Files/Veto\b|\.veto/", re.I)  # files that turn Veto on
 LOOK = {"cat", "ls", "head", "tail", "less", "more", "grep", "egrep", "rg", "wc", "diff", "stat", "file", "jq", "test", "[", "echo", "printf", "cd", "md5", "shasum", "get-content", "gc", "type", "dir", "get-childitem", "gci", "get-item", "gi", "test-path", "select-string", "sls", "findstr", "resolve-path"}
 STOP = re.compile(r"\b(pkill|killall|kill|launchctl|systemctl|taskkill|stop-process|spps|stop-service)\b[^;&\n]*\bveto\b|\bveto\b[^;&\n]*\|\s*xargs\s+(-\S+\s+)*kill\b|^(python3?|pip3?|uv|pipx|poetry|conda|brew)\b[^;&\n]*\b(uninstall|remove)\b[^;&\n]*\bveto(-ai)?\b|\bveto\s+setup\b[^;&\n]*--remove|\bveto\s+watch\s+on\b|\bveto\s+log\s+off\b", re.I)
+WEAKER = re.compile(r"(?:\bveto(?:\.exe|\.cli)?\s+(?:setup\b.*\s--no-(?:jobs|learn)\b|undo\s+off\b)|install\.sh\b.*\s--no-(?:jobs|learn)\b)")      # leaves a check, learning or the undo off
 VALUED = {"-o", "--push-option", "--receive-pack", "--exec", "--repo"}
 
 
@@ -131,7 +132,7 @@ def switches_off(a: Action) -> bool:
         from .windows import split
         if any(w and any(SWITCH.search(x.replace("\\", "/")) for x in w) and (w[0].lower() not in LOOK or any(x.startswith(">") or x.endswith(">") for x in w)) for w, _ in split(a.command)): return True
     c = canonicalize(a.command); said = [" ".join(x) for x in c.commands if x]
-    if any(STOP.search(t) and t.split()[0].lower() not in LOOK for t in said) or (STOP.search(flat) and re.search(r"\bkill\b", flat) and any(x and x[0] in ("kill", "xargs") for x in c.commands)): return True
+    if any((STOP.search(t) or WEAKER.search(t)) and t.split()[0].lower() not in LOOK for t in said) or (STOP.search(flat) and re.search(r"\bkill\b", flat) and any(x and x[0] in ("kill", "xargs") for x in c.commands)): return True
     cwd = a.cwd or ""; named = False
     full = lambda t: plat.full(t, cwd)
     for x in c.commands:

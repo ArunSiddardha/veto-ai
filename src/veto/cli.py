@@ -38,8 +38,10 @@ def main(argv=None) -> int:
     st = sub.add_parser("setup", allow_abbrev=False, help="set Claude Code up, or print the settings for Codex, Gemini CLI, Cursor or Copilot CLI"); st.add_argument("agent", choices=["claude", "codex", "gemini", "cursor", "copilot"])
     st.add_argument("--print", action="store_true", dest="show", help="only show the settings, change nothing")
     st.add_argument("--no-learn", action="store_true", help="claude: leave learning off")
-    st.add_argument("--jobs", action="store_true", help="claude: also ask once when the job itself looks harmful (fetches a second model, 273 MB)")
+    st.add_argument("--jobs", action="store_true", default=None, help="claude: ask once when the job itself looks harmful (on by default, a second model of 273 MB)"); st.add_argument("--no-jobs", dest="jobs", action="store_false", help="claude: leave that check off")
     st.add_argument("--remove", action="store_true", help="claude: take Veto out again (a person must confirm)")
+    un = sub.add_parser("undo", help="bring back files a command deleted or overwrote (switch it on first: veto undo on)")
+    un.add_argument("what", nargs="*", metavar="on | off | list | FILE", help="nothing: undo the last change"); un.add_argument("--back", type=int, default=0, metavar="N", help="an older save, from `veto undo list`"); un.add_argument("--yes", action="store_true", help="don't ask")
     sub.add_parser("demo", help="see what Veto lets through and what it stops, on eight pretend actions")
     w = sub.add_parser("watch", help="trial mode: write down what Veto would have stopped, and stop nothing"); w.add_argument("state", choices=["on", "off", "status"], nargs="?", default="status")
     lg = sub.add_parser("log", help="keep a log of decisions, without commands or messages"); lg.add_argument("state", choices=["on", "off", "status"], nargs="?", default="status")
@@ -53,6 +55,13 @@ def main(argv=None) -> int:
         try: return serve(a.idle * 3600) or 0
         except (ImportError, FileNotFoundError) as e:
             print(f"Can't load the model ({e}). Run `pip install --upgrade veto-ai`, then `veto download`.", file=sys.stderr); return 1
+    if a.cmd == "undo":
+        from . import keep, watch
+        if a.what in (["on"], ["off"]):
+            watch.put(undo=a.what == ["on"])
+            print(f"Undo is on. Before a command that may change files, Veto saves the project's changed files in {keep.base()}, on this computer only, for {keep.DAYS} days and at most about {keep.FULL // 1_000_000} MB per project. This includes private files such as .env." if a.what == ["on"] else f"Undo is off. What was saved is still in {keep.base()}; delete that folder to remove it."); return 0
+        import os
+        return keep.command(os.getcwd(), back=a.back, yes=a.yes, show=a.what == ["list"], only=[os.path.relpath(os.path.realpath(x), keep.root_of(os.getcwd()) or os.getcwd()).replace(os.sep, "/") for x in a.what] if a.what and a.what != ["list"] else None)
     if a.cmd == "demo":
         from .demo import run
         return run()

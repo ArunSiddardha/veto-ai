@@ -26,7 +26,7 @@ def settings() -> dict:
     for p in (os.path.join(home(), "settings.json"), ADMIN):     # the administrator's file comes last, so it wins
         try: d = json.load(open(p, encoding="utf-8-sig"))
         except (OSError, ValueError): continue
-        if isinstance(d, dict): out.update({k: d[k] for k in ("watch", "log") if isinstance(d.get(k), bool)})
+        if isinstance(d, dict): out.update({k: d[k] for k in ("watch", "log", "undo") if isinstance(d.get(k), bool)})
     return out
 
 

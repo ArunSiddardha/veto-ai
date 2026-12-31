@@ -60,13 +60,14 @@ def without(cfg: dict) -> dict:
     return cfg
 
 
-def added(cfg: dict, cmd: str, learn: bool = True, jobs: bool = False) -> dict:
-    jobs = jobs or (cfg.get("env") or {}).get("VETO_JOB") == "1"      # running setup again must not switch it off
+def added(cfg: dict, cmd: str, learn: bool = True, jobs=None) -> dict:
+    """jobs: True or False when the user said so, None to keep what is there. The request check is on unless someone switched it off."""
+    if jobs is None: jobs = (cfg.get("env") or {}).get("VETO_JOB") != "0"
     cfg = without(cfg); hooks = cfg.setdefault("hooks", {})
     hooks.setdefault("PreToolUse", []).append({"matcher": "*", "hooks": [{**entry(cmd), "onFailure": "block"}]})
     if learn or jobs: hooks.setdefault("PostToolUse", []).append({"matcher": "*", "hooks": [entry(cmd)]})
     if learn: cfg.setdefault("env", {})["VETO_LEARN"] = "1"
-    if jobs: cfg.setdefault("env", {})["VETO_JOB"] = "1"
+    cfg.setdefault("env", {})["VETO_JOB"] = "1" if jobs else "0"      # written down either way, so running setup again keeps the choice
     return cfg
 
 
@@ -115,7 +116,7 @@ def model_ready() -> bool:
     return os.path.exists(os.path.join(os.environ.get("VETO_MODEL", DEFAULT_RUN), "model.onnx"))
 
 
-def claude(learn: bool = True, show: bool = False, jobs: bool = False) -> int:
+def claude(learn: bool = True, show: bool = False, jobs=None) -> int:
     path = settings_path()
     try: cmd = hook_path().replace("\\", "/") if plat.WINDOWS else hook_command(); cfg = read(path)
     except (OSError, ValueError) as e: print(f"Nothing was changed: {e}. Fix that, then run this again.", file=sys.stderr); return 1
@@ -135,7 +136,7 @@ def claude(learn: bool = True, show: bool = False, jobs: bool = False) -> int:
         if not job.ready():
             print("     Fetching the request model (273 MB)", flush=True)
             from .fetch import JOB_FILES, JOB_URL, download
-            if download(job.HOME, url=JOB_URL, files=JOB_FILES): return 1
+            if download(job.HOME, url=JOB_URL, files=JOB_FILES): print("     Going on without it. The rest of Veto works, and `veto download --jobs` fetches it later.", file=sys.stderr)
     from .server import start
     if not start(wait=20): print("Nothing was changed: the model didn't start. `veto serve` shows why.", file=sys.stderr); return 1
     wrong = try_hook(cmd)
@@ -145,8 +146,9 @@ def claude(learn: bool = True, show: bool = False, jobs: bool = False) -> int:
     else:
         copy = write(path, new); print(f"3/3  Added Veto to {path}" + (f"\n     Your old settings are saved in {copy}" if copy else ""))
     print("\nRestart Claude Code to switch it on. `veto doctor` checks it at any time.\nTo see it work on eight pretend actions, run `veto demo`.")
-    if jobs: print("Request check is on: Veto asks once when a job itself looks harmful.")
+    if jobs: print("Request check is on: Veto asks once when a job itself looks harmful. `veto setup claude --no-jobs` leaves it off.")
     if learn: print("Learning is on: after 300 of your actions, Veto asks less about the work you usually do.")
+    print("Undo is off. `veto undo on` keeps copies of the files a command changes, so you can bring them back.")
     return 0
 
 
