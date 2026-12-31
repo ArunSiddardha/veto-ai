@@ -1,0 +1,12 @@
+{
+  "name": "veto",
+  "description": "Veto checks what your coding agent is about to do, before it does it",
+  "owner": { "name": "Arun Siddardha" },
+  "plugins": [
+    {
+      "name": "veto",
+      "source": "./plugin",
+      "description": "Installs and checks Veto, a small local model that allows, asks about or blocks each action Claude Code is about to take"
+    }
+  ]
+}

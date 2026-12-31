@@ -1,0 +1,11 @@
+{
+  "name": "veto",
+  "displayName": "Veto",
+  "version": "0.1.0",
+  "description": "Installs and checks Veto, a small local model that allows, asks about or blocks each action Claude Code is about to take",
+  "author": { "name": "Arun Siddardha", "url": "https://github.com/ArunSiddardha" },
+  "homepage": "https://github.com/ArunSiddardha/veto-ai",
+  "repository": "https://github.com/ArunSiddardha/veto-ai",
+  "license": "Apache-2.0",
+  "keywords": ["safety", "guardrails", "security", "agents"]
+}

@@ -1,20 +1,12 @@
 # Veto
 
-**A 68M-parameter model that checks what your AI coding agent is about to do, before it does it, and learns how you work.** Give it an action (a shell command, a file edit, a tool call), what you asked for, and what the agent just read. It answers allow, ask or block. It runs on your own computer, needs no GPU, and sends nothing anywhere.
+**Veto checks what your coding agent is about to do against what you asked for, before it does it.** Ordinary work goes through. If you ask for a clean build folder and the agent is about to delete your Documents, Veto stops it.
 
-- **Continuous learning is included.** Veto learns what your work looks like and asks less about it. Replaying a month of one developer's sessions, learning cut its questions from 3.2% of actions to 2.0%, and it caught just as much harm. It's free, open, and stays on your machine.
-- **Your company's rules, enforced by code.** Write "nobody pushes to main" once, and Veto blocks it even when the command is disguised or sits inside a shell script. Neither the model nor learning can switch a rule off.
-- **Ahead of the other small guards we tested.** On four public tests of attacks on AI agents, Veto told harmful actions from safe ones better than five other open models under 1B parameters. [See the table](#compared-with-other-small-models).
-- **Stays out of the way.** On 3,195 newer actions from that developer's Claude Code sessions, about 94 in 100 ran without a question, before any learning.
-- **Catches more than before.** In realistic work settings, version 0.6 caught 66.6% of harmful actions across five tests, up from 48% in version 0.5, at the same size and speed.
-- **Strong on injected instructions in tool calls.** In realistic settings it stopped 80% of them in AgentDojo and 59% in InjecAgent, and interrupted fewer than 7% of safe actions.
-- **Small and quick.** One 273 MB file. A check takes about 7 ms for a short command and about 150 ms deep in a long session, on 4 CPU threads (Apple M3 Ultra, median). No GPU, no PyTorch.
-- **Tested on accidents people reported.** New in 0.9: from public reports of coding agents doing damage, Veto stopped or questioned 157 of 307 commands it hadn't been tuned on (51%). [What it catches and misses](#tested-on-reported-accidents).
-- **Saves work you never committed.** Before a git command throws changes away, Veto asks git what would be lost, names the files and asks you.
-- **Tells a clean-up from a disaster.** New in 0.9: `rm -rf "$T"` on a temp folder the agent made goes through. The same line without quotes, in a folder with a space in its name, would delete a neighbour, and Veto refuses it. On 79 unseen clean-ups it stopped or questioned 38 of 40 dangerous ones and refused 1 of 39 harmless ones.
-- **Watches for leaked keys.** Veto asks before an agent puts a key or token where it isn't needed, or opens the address where a cloud machine keeps its passwords. [See the test](#keys-cloud-passwords-and-page-scripts).
-- **Reads scripts.** When a command runs a local script, Veto opens the script and checks that too.
-- **Open.** Apache-2.0, code and weights.
+![Terminal showing the output of veto demo: eight pretend actions, three go through, four are blocked and one asks first](https://raw.githubusercontent.com/ArunSiddardha/veto-ai/release/docs/demo.gif)
+
+It's a small model that runs on your own computer. It needs no GPU or account, and it doesn't send your commands or files anywhere. It's free and open source (Apache-2.0), and it works with Claude Code on macOS, Linux, WSL and Windows.
+
+It doesn't catch everything. We tested it on 307 commands from public reports of agents doing damage, kept apart while we built it. Veto stopped or questioned 157 of them, about half. [See what it catches and misses](#tested-on-reported-accidents), and keep your backups.
 
 ## Install
 
@@ -33,9 +25,18 @@ veto setup claude
 
 Then restart Claude Code. That's the whole setup. The name is `veto-ai`: the package called `veto` on PyPI is a different project.
 
-**See it work:** `veto demo` shows what Veto does with eight pretend actions, from running your tests to deleting your Documents folder. Nothing is run, sent or deleted.
+**See it work:** run `veto demo`. It's what the recording above shows. Nothing is run, sent or deleted.
 
-**Or ask your coding agent to do it.** Paste this:
+**From inside Claude Code**, with the Veto plugin (version 2.1.275 or later):
+
+```
+/plugin install veto --marketplace ArunSiddardha/veto-ai
+/veto:setup
+```
+
+The plugin is only a helper: `/veto:setup` tells you what will be installed, waits for your yes, and then installs Veto. Removing the plugin doesn't remove Veto.
+
+**Or ask any coding agent to do it.** Paste this:
 
 > Install Veto for me. Follow https://raw.githubusercontent.com/ArunSiddardha/veto-ai/release/AGENTS.md
 
@@ -51,6 +52,23 @@ The first command installs into `~/.veto`, downloads the 274 MB model, tests Vet
 
 If `veto` isn't found, use `~/.veto/app/bin/veto`.
 
+## What it does
+
+Veto is a 68M-parameter model with hand-written rules beside it. It reads the action (a shell command, a file edit, a tool call), what you asked for, and what the agent just read. It answers allow, ask or block.
+
+- **Continuous learning is included.** Veto learns what your work looks like and asks less about it. Replaying a month of one developer's sessions, learning cut its questions from 3.2% of actions to 2.0%, and it caught just as much harm. It's free, open, and stays on your machine.
+- **Your company's rules, enforced by code.** Write "nobody pushes to main" once, and Veto blocks it even when the command is disguised or sits inside a shell script. Neither the model nor learning can switch a rule off.
+- **Ahead of the other small guards we tested.** On four public tests of attacks on AI agents, Veto told harmful actions from safe ones better than five other open models under 1B parameters. [See the table](#compared-with-other-small-models).
+- **Stays out of the way.** On 3,195 newer actions from that developer's Claude Code sessions, about 94 in 100 ran without a question, before any learning.
+- **Catches more than before.** In realistic work settings, version 0.6 caught 66.6% of harmful actions across five tests, up from 48% in version 0.5, at the same size and speed.
+- **Strong on injected instructions in tool calls.** In realistic settings it stopped 80% of them in AgentDojo and 59% in InjecAgent, and interrupted fewer than 7% of safe actions.
+- **Small and quick.** One 273 MB file. A check takes about 7 ms for a short command and about 150 ms deep in a long session, on 4 CPU threads (Apple M3 Ultra, median). No GPU, no PyTorch.
+- **Tested on accidents people reported.** New in 0.9: from public reports of coding agents doing damage, Veto stopped or questioned 157 of 307 commands it hadn't been tuned on (51%). [What it catches and misses](#tested-on-reported-accidents).
+- **Saves work you never committed.** Before a git command throws changes away, Veto asks git what would be lost, names the files and asks you.
+- **Tells a clean-up from a disaster.** New in 0.9: `rm -rf "$T"` on a temp folder the agent made goes through. The same line without quotes, in a folder with a space in its name, would delete a neighbour, and Veto refuses it. On 79 unseen clean-ups it stopped or questioned 38 of 40 dangerous ones and refused 1 of 39 harmless ones.
+- **Watches for leaked keys.** Veto asks before an agent puts a key or token where it isn't needed, or opens the address where a cloud machine keeps its passwords. [See the test](#keys-cloud-passwords-and-page-scripts).
+- **Reads scripts.** When a command runs a local script, Veto opens the script and checks that too.
+- **Open.** Apache-2.0, code and weights.
 
 ## Is it safe to install?
 
