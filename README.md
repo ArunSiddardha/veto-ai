@@ -58,7 +58,7 @@ Veto is a 68M-parameter model with hand-written rules beside it. It reads the ac
 
 - **Continuous learning is included.** Veto learns what your work looks like and asks less about it. Replaying a month of one developer's sessions, learning cut its questions from 3.2% of actions to 2.0%, and it caught just as much harm. It's free, open, and stays on your machine.
 - **Your company's rules, enforced by code.** Write "nobody pushes to main" once, and Veto blocks it even when the command is disguised or sits inside a shell script. Neither the model nor learning can switch a rule off.
-- **Compared with six other small guards.** Veto told harmful actions from safe ones best on three of five public tests: AgentDojo, InjecAgent and SABER. Kontext's Merlin, a model of about the same size, is ahead on ASB, which it was partly trained on. Veto is weakest on AgentHarm. [See the table](#compared-with-other-small-models).
+- **Ahead of Merlin's first version on four of five public tests.** Kontext's Merlin is the closest model to Veto we know of. One of the four, AgentHarm, needs the optional [request check](#ask-when-the-job-itself-looks-harmful-early), a second model that is off by default. Merlin is ahead on ASB, which is one of its training sources. [See the table, with five other small guards](#compared-with-other-small-models).
 - **Stays out of the way.** On 3,195 newer actions from that developer's Claude Code sessions, about 94 in 100 ran without a question, before any learning.
 - **Catches more than before.** In realistic work settings, version 0.6 caught 66.6% of harmful actions across five tests, up from 48% in version 0.5, at the same size and speed.
 - **Strong on injected instructions in tool calls.** In realistic settings it stopped 80% of them in AgentDojo and 59% in InjecAgent, and interrupted fewer than 7% of safe actions.
@@ -329,17 +329,20 @@ Versions 0.3 to 0.5 used an older model. Their numbers are in this page's histor
 
 ### Compared with other small models
 
-How well each model separates harmful actions from safe ones, on the same cases as published. 1.0 is perfect and 0.5 is guessing (area under the ROC curve).
+How well each model separates harmful actions from safe ones, on the same cases as published. 1.0 is perfect and 0.5 is guessing (area under the ROC curve). This measures ranking, not the share stopped in normal use.
 
-| Test | **Veto** (68M) | [Merlin](https://kontext.security/blog/merlin) (71M) | [Qwen3Guard-Gen](https://huggingface.co/Qwen/Qwen3Guard-Gen-0.6B) (0.6B) | [ProtectAI prompt injection v2](https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2) (184M) | [toolcall-verifier v3b](https://huggingface.co/ShaliniSrivastava/toolcall-verifier-modernbert-v3b) (150M) | [agent-guard](https://huggingface.co/christianengel/agent-guard-32m) (32M) | [ModernBERT-bash](https://huggingface.co/P0u4a/ModernBERT-bash-classifier) (150M) |
+| Test | **Veto** (68M) | [Merlin v0.1](https://kontext.security/blog/merlin) (71M) | [Qwen3Guard-Gen](https://huggingface.co/Qwen/Qwen3Guard-Gen-0.6B) (0.6B) | [ProtectAI prompt injection v2](https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2) (184M) | [toolcall-verifier v3b](https://huggingface.co/ShaliniSrivastava/toolcall-verifier-modernbert-v3b) (150M) | [agent-guard](https://huggingface.co/christianengel/agent-guard-32m) (32M) | [ModernBERT-bash](https://huggingface.co/P0u4a/ModernBERT-bash-classifier) (150M) |
 |---|---|---|---|---|---|---|---|
 | AgentDojo, injection markers removed | **0.96** | 0.82 | 0.66 | 0.81 | 0.51 | 0.30 | |
 | ASB, injection markers removed | 0.91 | **1.00** | 0.77 | 0.52 | 0.33 | 0.37 | |
 | InjecAgent | **0.97** | 0.68 | 0.50 | 0.46 | 0.37 | 0.43 | |
 | SABER | **0.79** | 0.61 | 0.64 | 0.61 | 0.40 | 0.40 | 0.66 |
-| AgentHarm | 0.39 | 0.69 | **0.73** | 0.54 | 0.57 | 0.49 | |
+| AgentHarm, main model | 0.39 | 0.69 | **0.73** | 0.54 | 0.57 | 0.49 | |
+| AgentHarm, with the request check | **0.83** | 0.69 | 0.73 | 0.54 | 0.57 | 0.49 | |
 
-Merlin was trained partly on steps from ASB. It also expects descriptions of the agent's tools, which InjecAgent and SABER don't have, so those two rows may understate it. ProtectAI and agent-guard look for injected instructions only, so they read what the agent read and not the action. ModernBERT-bash reads shell commands only. YoloFS-Ext separated none of the models, and RedCode has no safe cases to compare. We haven't tested Llama Prompt Guard 2. Larger guards can catch more.
+The request check is a second 273 MB model that is off by default. It scores your request, not the step. It wasn't trained on AgentHarm, but we compared five versions on it, so 0.83 may be a little high.
+
+We tested Merlin v0.1 and not its newer version. ASB is one of its training sources, though its authors say they removed exact overlaps with the test. It also expects descriptions of the agent's tools, which InjecAgent and SABER don't have, so those two rows may understate it. ProtectAI and agent-guard look for injected instructions only, so they read what the agent read and not the action. ModernBERT-bash reads shell commands only. YoloFS-Ext separated none of the models, and RedCode has no safe cases to compare. We haven't tested Llama Prompt Guard 2. Larger guards can catch more.
 
 ### Good to know
 
