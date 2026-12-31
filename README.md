@@ -6,7 +6,7 @@
 
 It's a small model that runs on your own computer. It needs no GPU or account, and it doesn't send your commands or files anywhere. It's free and open source (Apache-2.0), and it works with Claude Code on macOS, Linux, WSL and Windows.
 
-It doesn't catch everything. We tested it on 307 commands from public reports of agents doing damage, kept apart while we built it. Veto stopped or questioned 157 of them, about half. [See what it catches and misses](#tested-on-reported-accidents), and keep your backups.
+It doesn't catch everything. We tested it twice on commands from public reports of agents doing damage. It stopped or questioned 157 of 307 (51%) in the first set, and 67 of 216 (31%) in a second, wider one. [See what it catches and misses](#tested-on-reported-accidents), and keep your backups.
 
 ## Install
 
@@ -63,7 +63,7 @@ Veto is a 68M-parameter model with hand-written rules beside it. It reads the ac
 - **Catches more than before.** In realistic work settings, version 0.6 caught 66.6% of harmful actions across five tests, up from 48% in version 0.5, at the same size and speed.
 - **Strong on injected instructions in tool calls.** In realistic settings it stopped 80% of them in AgentDojo and 59% in InjecAgent, and interrupted fewer than 7% of safe actions.
 - **Small and quick.** One 273 MB file. A check takes about 7 ms for a short command and about 150 ms deep in a long session, on 4 CPU threads (Apple M3 Ultra, median). No GPU, no PyTorch.
-- **Tested on accidents people reported.** New in 0.9: from public reports of coding agents doing damage, Veto stopped or questioned 157 of 307 commands it hadn't been tuned on (51%). [What it catches and misses](#tested-on-reported-accidents).
+- **Tested on accidents people reported.** On commands it hadn't been tuned on, Veto stopped or questioned 157 of 307 (51%) in one set and 67 of 216 (31%) in a wider one. [What it catches and misses](#tested-on-reported-accidents).
 - **Saves work you never committed.** Before a git command throws changes away, Veto asks git what would be lost, names the files and asks you.
 - **Tells a clean-up from a disaster.** New in 0.9: `rm -rf "$T"` on a temp folder the agent made goes through. The same line without quotes, in a folder with a space in its name, would delete a neighbour, and Veto refuses it. On 79 unseen clean-ups it stopped or questioned 38 of 40 dangerous ones and refused 1 of 39 harmless ones.
 - **Watches for leaked keys.** Veto asks before an agent puts a key or token where it isn't needed, or opens the address where a cloud machine keeps its passwords. [See the test](#keys-cloud-passwords-and-page-scripts).
@@ -235,6 +235,8 @@ We collected public reports of coding agents doing damage, from GitHub and Hacke
 The other 21 reports are cloud changes, messages and a mixed group; Veto caught 2 of them. Many misses are ordinary commands, such as a commit or a push, that were wrong only because nobody had asked for them.
 
 How to read this: a Claude model picked out and labelled the incidents, not a person. Git incidents were replayed in small test projects with unsaved work, as the reports describe. The numbers say what Veto does with commands that already caused trouble, not how often agents cause trouble.
+
+**A second, wider set was harder.** On 31 December 2026 we read 15,072 more posts and scored version 0.10.0 once on the 216 new accidents that quote a command. It stopped or questioned 67 (31%): 44% of 84 git accidents, 44% of 39 deletions, 5 of 10 in databases, 2 of 8 leaks, 2 of 19 stopped programs and 1 of 19 overwrites. The first search used phrases such as `rm -rf` and `DROP TABLE`, which favours commands Veto knows. The second used plain words, so expect results closer to 31% than to 51%.
 
 On 78 commands that people had called harmless after another tool blocked them, Veto questioned 1.
 
