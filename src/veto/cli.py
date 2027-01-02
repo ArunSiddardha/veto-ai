@@ -38,18 +38,22 @@ def main(argv=None) -> int:
     st = sub.add_parser("setup", allow_abbrev=False, help="set Claude Code up, or print the settings for Codex, Gemini CLI, Cursor or Copilot CLI"); st.add_argument("agent", choices=["claude", "codex", "gemini", "cursor", "copilot"])
     st.add_argument("--print", action="store_true", dest="show", help="only show the settings, change nothing")
     st.add_argument("--no-learn", action="store_true", help="claude: leave learning off")
-    st.add_argument("--jobs", action="store_true", default=None, help="claude: ask once when the job itself looks harmful (on by default, a second model of 273 MB)"); st.add_argument("--no-jobs", dest="jobs", action="store_false", help="claude: leave that check off")
+    st.add_argument("--jobs", action="store_true", default=None, help="claude: ask once when the job itself looks harmful (on by default, a second model of 273 MB)"); st.add_argument("--no-jobs", dest="jobs", action="store_false", help="claude: leave that check off"); st.add_argument("--no-undo", dest="undo", action="store_false", default=None, help="claude: keep no copies of your files")
     st.add_argument("--remove", action="store_true", help="claude: take Veto out again (a person must confirm)")
-    un = sub.add_parser("undo", help="bring back files a command deleted or overwrote (switch it on first: veto undo on)")
+    un = sub.add_parser("undo", help="bring back files a command deleted or overwrote (veto setup claude switches it on)")
     un.add_argument("what", nargs="*", metavar="on | off | list | FILE", help="nothing: undo the last change"); un.add_argument("--back", type=int, default=0, metavar="N", help="an older save, from `veto undo list`"); un.add_argument("--yes", action="store_true", help="don't ask")
-    sub.add_parser("demo", help="see what Veto lets through and what it stops, on eight pretend actions")
+    sub.add_parser("demo", help="see what Veto lets through and what it stops, on nine pretend actions")
     w = sub.add_parser("watch", help="trial mode: write down what Veto would have stopped, and stop nothing"); w.add_argument("state", choices=["on", "off", "status"], nargs="?", default="status")
     lg = sub.add_parser("log", help="keep a log of decisions, without commands or messages"); lg.add_argument("state", choices=["on", "off", "status"], nargs="?", default="status")
     rp = sub.add_parser("report", help="sum the log up"); rp.add_argument("--days", type=float, default=7); rp.add_argument("--json", action="store_true")
     tm = sub.add_parser("team", help="write the files an administrator needs to switch Veto on for a team"); tm.add_argument("--out", default="veto-team"); tm.add_argument("--protect", action="store_true", help="start protecting at once, without a trial"); tm.add_argument("--no-learn", action="store_true")
     sub.add_parser("rules", help="show the company rules in force and any mistakes in the file")
     dl = sub.add_parser("download", help="fetch the model into ~/.veto/model"); dl.add_argument("--jobs", action="store_true", help="fetch the optional request model into ~/.veto/job")
+    fz = sub.add_parser("freeze", help="hold every change in this project until you end it; your agent can switch it on for you"); fz.add_argument("state", choices=["on", "off", "status"], nargs="?", default="status"); fz.add_argument("words", nargs="*")
     a = p.parse_args(argv)
+    if a.cmd == "freeze":
+        from .freeze import command
+        return command(a.state, " ".join(a.words))
     if a.cmd == "serve":
         from .server import main as serve
         try: return serve(a.idle * 3600) or 0
@@ -83,7 +87,7 @@ def main(argv=None) -> int:
         return doctor()
     if a.cmd == "setup" and a.agent == "claude":
         from . import setup
-        return setup.remove() if a.remove else setup.claude(learn=not a.no_learn, show=a.show, jobs=a.jobs)
+        return setup.remove() if a.remove else setup.claude(learn=not a.no_learn, show=a.show, jobs=a.jobs, undo=a.undo)
     if a.cmd == "setup":
         from .hooks.agents import setup
         print(setup(a.agent)); return 0

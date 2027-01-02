@@ -56,7 +56,8 @@ To see it judge, without running anything:
 - They must restart Claude Code before Veto is on. You can't do that for them.
 - Veto will sometimes ask or block. It also misses things: in realistic work it missed about a third of the harmful actions across our five main tests. They should keep backups, access limits and code review.
 - A second check is on by default: Veto asks once when the request itself looks harmful. `~/.veto/app/bin/veto setup claude --no-jobs` leaves it off. Only the user may decide that.
-- There is an undo for files that commands delete or overwrite. It is off, because it keeps copies of project files in `~/.veto/saved`. Mention it, and run `~/.veto/app/bin/veto undo on` only if they want it.
+- There is an undo for files that commands delete or overwrite. It is on after setup and keeps copies of project files, private ones like `.env` too, in `~/.veto/saved` on their computer. Tell them, and that `~/.veto/app/bin/veto undo off` stops it. Only the user may decide that.
+- If they say nothing may change, run `~/.veto/app/bin/veto freeze on "their words"`. Only they can end a freeze.
 - To remove it, they run `~/.veto/app/bin/veto setup claude --remove` in their own terminal.
 
 ## Rules for you

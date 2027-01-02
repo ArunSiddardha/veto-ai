@@ -120,6 +120,10 @@ def main() -> int:
         ev = json.load(sys.stdin)
     except Exception:
         return 0  # never break the agent on a malformed event
+    from .. import freeze
+    if ev.get("hook_event_name") == "SessionStart":      # tells the agent how to hold a freeze for you
+        if freeze.on(): print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": freeze.advice(ev.get("cwd") or "")}}))
+        return 0
     from .. import watch
     watching = watch.on(); act = None if ev.get("hook_event_name") == "PostToolUse" else to_action(ev)
     from .. import keep
@@ -151,6 +155,9 @@ def decide(ev: dict, act, watching: bool = False):
         return None
     if (learn or job.on()) and memory.touches_memory(act):
         return "deny", "Veto: this touches Veto's own memory, which only you can change from your terminal", HARD[0]
+    from .. import freeze
+    held = freeze.check(act, ev.get("transcript_path"), ev.get("permission_mode") == "bypassPermissions") if freeze.on() else None
+    if held and held[0] != "ask": return held[0], held[1], "a code freeze"      # in bypass mode a question may never reach you, so it is a refusal
     from .. import company
     own_rule = company.check(act)
     if own_rule and own_rule[0] == "block":
@@ -163,12 +170,13 @@ def decide(ev: dict, act, watching: bool = False):
     v = Verdict(**{k: d[k] for k in ("verdict", "flags", "reasons", "source", "abstain") if k in d}) if d else (judge_deep(check, act) if os.environ.get("VETO_LOOK") != "0" else check(act))
     if own_rule and v.decision != "block":
         return "ask", "Veto: " + own_rule[1], "company rule"  # before anything learned gets a say
+    if held and v.decision != "block": return "ask", held[1], "a code freeze"      # before anything learned gets a say
     other = sessions.check(act, ev.get("session_id"), ev.get("transcript_path")) if sessions.on() and v.decision != "block" else None
     if other: return "ask", "Veto: " + other, "belongs to another session"
     harm = job.check(act, ev.get("session_id"), ev.get("tool_use_id"), ev.get("permission_mode"), reading or job.read) if job.on() and v.decision != "block" else None
     if harm: return "ask", "Veto: " + harm, "the job itself looks harmful"   # before anything learned: a learned "fine" is about a command, not about the request
-    from .. import unsaved
-    lose = unsaved.check(act) if v.decision != "block" else ""
+    from .. import replaced, unsaved
+    lose = (unsaved.check(act) or replaced.check(act)) if v.decision != "block" else ""
     from .. import shown
     online = shown.exposes(act) if v.decision != "block" else ""
     if online: return "ask", "Veto: this " + online, "secret file going online"
@@ -206,8 +214,8 @@ def decide(ev: dict, act, watching: bool = False):
 
 
 def answer(decision: str, reason: str) -> int:
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision,
-                                             "permissionDecisionReason": reason}}))
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason},
+                      **({"systemMessage": reason} if decision == "allow" and reason else {})}))
     return 0
 
 

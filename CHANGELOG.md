@@ -1,5 +1,14 @@
 # Changes
 
+## 0.12.0
+
+- **Code freeze.** Tell your agent that nothing may change, in your own words, and it switches a freeze on. Until you end it, Veto asks you before every change in that project, in every chat. Reading, searching and tests still run. Say "the freeze is over" to end it. An agent can ask to end a freeze, but only you can say yes. `veto freeze on`, `off` and `status` work in the terminal too.
+- **Undo is on after setup.** Veto keeps a copy of changed files before a command that could change them, on your computer only. `veto setup claude --no-undo` leaves it off.
+- **Veto asks before a private file is replaced** when no other copy exists: keys, local settings or a local database. It doesn't find every case.
+- **Deletes you named.** When you ask to delete something by name and the command deletes only that, Veto asks instead of blocking.
+- **Python 3.15 isn't supported yet**, and the installer now says so.
+- Run `veto setup claude` again after updating, so your agent learns about the freeze.
+
 ## 0.11.0
 
 - **Undo for shell commands.** `veto undo on` switches it on. From then on, Veto keeps a copy of the files in your project before a command that could change them, and `veto undo` brings back what was deleted or overwritten. `veto undo list` shows older copies. They stay on your computer, in `~/.veto/saved`, for 7 days and up to about 300 MB for each project. Your own git repository isn't touched. It is off until you switch it on.

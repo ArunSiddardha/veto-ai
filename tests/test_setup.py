@@ -10,7 +10,7 @@ OTHER = {"model": "opus", "env": {"FOO": "1"}, "permissions": {"allow": ["Bash(l
 
 @pytest.fixture
 def home(monkeypatch, tmp_path):
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / ".claude")); monkeypatch.setattr(setup, "hook_command", lambda: "/v/bin/veto-hook"); monkeypatch.setattr(setup, "hook_path", lambda: "/v/bin/veto-hook")
+    monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("USERPROFILE", str(tmp_path)); monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / ".claude")); monkeypatch.setattr(setup, "hook_command", lambda: "/v/bin/veto-hook"); monkeypatch.setattr(setup, "hook_path", lambda: "/v/bin/veto-hook")
     monkeypatch.setattr("veto.job.ready", lambda: True); monkeypatch.setattr(setup, "model_ready", lambda: True); monkeypatch.setattr(setup, "try_hook", lambda c: []); monkeypatch.setattr(server, "start", lambda wait=0: True)
     return tmp_path / ".claude" / "settings.json"
 
@@ -102,3 +102,13 @@ def test_windows_starts_the_hook_without_a_shell(monkeypatch):
 
 def test_settings_saved_by_powershell(home):
     home.parent.mkdir(); home.write_bytes(b"\xef\xbb\xbf" + json.dumps(OTHER).encode()); setup.claude(); assert json.loads(home.read_text(encoding="utf-8"))["model"] == OTHER["model"]
+
+
+def test_undo_is_on_after_setup_and_off_stays_off(home, monkeypatch, tmp_path, capsys):
+    from veto import keep, watch
+    monkeypatch.delenv("VETO_UNDO", raising=False); monkeypatch.setattr(watch, "ADMIN", str(tmp_path / "none.json"))
+    assert str(tmp_path) in watch.home() and not keep.on()
+    assert setup.claude(show=True) == 0 and not keep.on()                                   # only showing changes nothing
+    assert setup.claude() == 0 and keep.on() and "Undo is on" in capsys.readouterr().out
+    watch.put(undo=False); assert setup.claude() == 0 and not keep.on() and "Undo is off" in capsys.readouterr().out
+    assert setup.claude(undo=True) == 0 and keep.on(); assert setup.claude(undo=False) == 0 and not keep.on()

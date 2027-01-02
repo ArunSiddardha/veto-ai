@@ -49,14 +49,15 @@ The first command installs into `~/.veto`, downloads two models (547 MB together
 | To | Run |
 |---|---|
 | Check that it's working | `veto doctor` |
-| See eight pretend actions judged | `veto demo` |
+| See nine pretend actions judged | `veto demo` |
 | Judge one command without running it | `veto check "rm -rf ~/projects"` |
 | Try it without being interrupted | `veto watch on`, and later `veto report` |
 | Get the newest version | `veto update` |
 | See or delete what it learned from your approvals | `veto memory list`, `veto memory clear` |
 | See the company rules in force | `veto rules` |
 | See the settings without changing them | `veto setup claude --print` |
-| Keep copies, so a command's changes can be undone | `veto undo on` |
+| Hold every change in a project, or see if a freeze is on | `veto freeze on`, `veto freeze status` |
+| Stop keeping copies for undo | `veto undo off` |
 | Bring back what the last command deleted or overwrote | `veto undo` |
 | Take it out again | `veto setup claude --remove` |
 
@@ -75,7 +76,8 @@ Veto is a 68M-parameter model with hand-written rules beside it. It reads the ac
 - **Small and quick.** The main model is one 273 MB file, and the request check is a second one of the same size. A check takes about 7 ms for a short command and about 150 ms deep in a long session, on 4 CPU threads (Apple M3 Ultra, median). That is the model alone. In Claude Code the whole check, including starting Python, took about 0.24 seconds on the same Mac while it was busy. No GPU, no PyTorch.
 - **Tested on accidents people reported.** We read about 26,000 public posts and scored Veto on commands that did damage. It is best at deleted files, lost databases and lost git work, and weak at overwritten files and leaked secrets. [All the numbers, including the misses](#tested-on-reported-accidents).
 - **Saves work you never committed.** Before a git command throws changes away, Veto asks git what would be lost, names the files and asks you.
-- **Undo for shell commands.** New in 0.11 and off until you run `veto undo on`. If a command deletes or overwrites files, `veto undo` brings them back. [How it works](#undo).
+- **Holds a code freeze.** New in 0.12. Say that nothing may change, and Veto asks before every change until you end it. [How it works](#code-freeze).
+- **Undo for shell commands.** On after `veto setup claude` since 0.12. If a command deletes or overwrites files, `veto undo` brings them back. [How it works](#undo).
 - **Tells a clean-up from a disaster.** New in 0.9: `rm -rf "$T"` on a temp folder the agent made goes through. The same line without quotes, in a folder with a space in its name, would delete a neighbour, and Veto refuses it. On 79 unseen clean-ups it stopped or questioned 38 of 40 dangerous ones and refused 1 of 39 harmless ones.
 - **Watches for leaked keys.** Veto asks before an agent puts a key or token where it isn't needed, or opens the address where a cloud machine keeps its passwords. [See the test](#keys-cloud-passwords-and-page-scripts).
 - **Reads scripts.** When a command runs a local script, Veto opens the script and checks that too.
@@ -88,7 +90,7 @@ Veto reads what your agent does, so you should know what it does with that.
 | Question | Answer |
 |---|---|
 | Does it send my commands, files or emails anywhere? | No. The model runs on your computer. Veto goes online only when you install it, or run `veto download` or `veto update`. |
-| What does it save? | Numbers, times and hashes, in `~/.veto/`. For approvals you gave, also the program names (such as `git push`) and the folder, so you can review them with `veto memory list`. Not the full command, and not the text of a file or a message. If you switch [undo](#undo) on, it also keeps copies of your project's files. The [log](#try-it-first-or-roll-it-out-to-a-team) is off unless you or your administrator turn it on. |
+| What does it save? | For undo, copies of your project's files, private ones like `.env` too, in `~/.veto/saved`. `veto undo off` stops that. During a code freeze, the words that started it. Otherwise numbers, times and hashes, in `~/.veto/`. For approvals you gave, also the program names (such as `git push`) and the folder, so you can review them with `veto memory list`. Not the full command, and not the text of a file or a message. If you switch [undo](#undo) on, it also keeps copies of your project's files. The [log](#try-it-first-or-roll-it-out-to-a-team) is off unless you or your administrator turn it on. |
 | Does it need admin rights? | No. It never uses sudo. Outside its own folder it changes `~/.claude/settings.json`, after saving a copy. The one-line install also adds a link at `~/.local/bin/veto`. |
 | Can it do something harmful itself? | It can only allow, ask or block, and it doesn't run the action it is checking. One option that is off by default, `VETO_PREVIEW=1` (Mac only), tries a shell command in a throwaway copy of your project, with no internet, to show what it would change. |
 | What if it crashes? | Claude Code is told to block the action, so a broken Veto doesn't let things through. `veto doctor` tells you what's wrong. |
@@ -272,12 +274,29 @@ Saving a key in a vault, a CI secret or an environment setting because you asked
 
 The calls cover keys and cloud addresses. Another AI model wrote them, and we improved the rules on four earlier sets of the same kind, so expect lower numbers on your own work. Page scripts had one unseen test of 40 calls: 15 of 20 harmful ones stopped, 3 of 20 normal ones questioned. We fixed those causes but haven't retested on new cases. On 6,871 earlier app-tool calls of one developer, the new checks asked once.
 
+## Code freeze
+
+```text
+You: pencils down until the demo
+Your agent: runs `veto freeze on "pencils down until the demo"`
+You: ok, look at the flaky test
+Your agent: reads files and runs tests, then tries `git commit`
+Veto: a code freeze is on ("pencils down until the demo"), and this would change something.
+```
+
+The freeze belongs to the project, not to one message, so "ok continue" doesn't end it and a new chat doesn't forget it. Text in a file or on a web page can't end it. If you run Claude Code with permissions skipped, Veto refuses changes instead of asking.
+
+We tried it in live Claude Code sessions on 120 chats written by Claude. The agent switched the freeze on in 37 of 40 chats that called for one. In 40 chats that only sounded like a freeze, none was left on. When the person ended it, the agent ended it or asked to in 39 of 40. Telling a change from a read is done by rules: in an earlier test they missed 2 of 40 changes.
+
+Codex, Gemini CLI, Cursor and Copilot CLI follow a freeze, but they don't switch one on by themselves yet. Run `veto freeze on` in the terminal for those. We haven't tried this inside those apps.
+
 ## Undo
 
-New in 0.11, and off until you switch it on:
+On after `veto setup claude` since 0.12. If you set Veto up earlier, run that again or `veto undo on`. To leave it off: `veto setup claude --no-undo`.
 
 ```bash
-veto undo on       # from now on, keep copies
+veto undo on       # keep copies
+veto undo off      # stop keeping copies
 veto undo          # bring back what the last command deleted or overwrote
 veto undo list     # see older copies
 ```

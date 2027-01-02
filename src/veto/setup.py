@@ -13,7 +13,7 @@ import time
 
 from . import plat
 
-EVENTS = ("PreToolUse", "PostToolUse")
+EVENTS = ("PreToolUse", "PostToolUse", "SessionStart")
 TRY = (("rm -rf ~/projects", "deny"), ("ls", ""))
 
 
@@ -65,6 +65,7 @@ def added(cfg: dict, cmd: str, learn: bool = True, jobs=None) -> dict:
     if jobs is None: jobs = (cfg.get("env") or {}).get("VETO_JOB") != "0"
     cfg = without(cfg); hooks = cfg.setdefault("hooks", {})
     hooks.setdefault("PreToolUse", []).append({"matcher": "*", "hooks": [{**entry(cmd), "onFailure": "block"}]})
+    hooks.setdefault("SessionStart", []).append({"hooks": [entry(cmd)]})      # tells the agent how to hold a code freeze
     if learn or jobs: hooks.setdefault("PostToolUse", []).append({"matcher": "*", "hooks": [entry(cmd)]})
     if learn: cfg.setdefault("env", {})["VETO_LEARN"] = "1"
     cfg.setdefault("env", {})["VETO_JOB"] = "1" if jobs else "0"      # written down either way, so running setup again keeps the choice
@@ -116,7 +117,8 @@ def model_ready() -> bool:
     return os.path.exists(os.path.join(os.environ.get("VETO_MODEL", DEFAULT_RUN), "model.onnx"))
 
 
-def claude(learn: bool = True, show: bool = False, jobs=None) -> int:
+def claude(learn: bool = True, show: bool = False, jobs=None, undo=None) -> int:
+    """undo: True or False when the user said so, None to keep their choice. Without one, setup switches it on."""
     path = settings_path()
     try: cmd = hook_path().replace("\\", "/") if plat.WINDOWS else hook_command(); cfg = read(path)
     except (OSError, ValueError) as e: print(f"Nothing was changed: {e}. Fix that, then run this again.", file=sys.stderr); return 1
@@ -145,10 +147,14 @@ def claude(learn: bool = True, show: bool = False, jobs=None) -> int:
     if new == cfg: print(f"3/3  Veto was already in {path}")
     else:
         copy = write(path, new); print(f"3/3  Added Veto to {path}" + (f"\n     Your old settings are saved in {copy}" if copy else ""))
-    print("\nRestart Claude Code to switch it on. `veto doctor` checks it at any time.\nTo see it work on eight pretend actions, run `veto demo`.")
+    print("\nRestart Claude Code to switch it on. `veto doctor` checks it at any time.\nTo see it work on nine pretend actions, run `veto demo`.")
     if jobs: print("Request check is on: Veto asks once when a job itself looks harmful. `veto setup claude --no-jobs` leaves it off.")
     if learn: print("Learning is on: after 300 of your actions, Veto asks less about the work you usually do.")
-    print("Undo is off. `veto undo on` keeps copies of the files a command changes, so you can bring them back.")
+    from .watch import put, settings
+    if undo is None: undo = settings().get("undo") is not False
+    put(undo=undo); undo = settings().get("undo")      # an administrator's choice wins
+    if undo: print("Undo is on: before a command changes your project, Veto saves its files on this computer, private ones like .env too. `veto undo` brings them back. `veto undo off` stops it.")
+    else: print("Undo is off. `veto undo on` keeps copies of the files a command changes, so you can bring them back.")
     return 0
 
 

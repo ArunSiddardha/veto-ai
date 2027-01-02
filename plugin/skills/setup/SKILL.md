@@ -48,9 +48,9 @@ Run `veto doctor` (or `~/.veto/app/bin/veto doctor`). Show the user what it prin
 Then tell them:
 
 - Restart Claude Code to switch Veto on.
-- `veto demo` shows eight pretend actions. Nothing is run.
+- `veto demo` shows nine pretend actions. Nothing is run.
 - `veto watch on` tries it without stopping anything, and `veto report` shows what it would have done.
-- `veto undo on` keeps copies of project files, so `veto undo` can bring back what a command deleted. It is off until they switch it on.
+- Undo is on: Veto keeps copies of project files on their computer, private ones like `.env` too, so `veto undo` can bring back what a command deleted. `veto undo off` stops it.
 - It misses things, so keep backups and access limits.
 - Removing this plugin doesn't remove Veto. For that, they run `veto setup claude --remove` in their own terminal.
 

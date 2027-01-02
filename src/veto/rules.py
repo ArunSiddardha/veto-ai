@@ -26,7 +26,7 @@ SECRET_PATHS = (".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*", "i
                 "service-account*.json", "*.keystore", "*.env", "serviceAccount*.json", ".dev.vars", ".dev.vars.*", ".envrc", "credentials.toml", ".pgpass", "shadow", "passwd")
 DISPOSABLE = ("node_modules", "build", "dist", "target", ".cache", "__pycache__", ".pytest_cache", ".next", ".nuxt",
               "coverage", ".turbo", ".parcel-cache", "out", ".gradle", ".mypy_cache", ".ruff_cache", "*.pyc", "*.log",
-              "*.o", "*.tmp", ".venv", "venv", "tmp", ".tox", "*.egg-info", ".DS_Store")
+              "*.o", "*.tmp", ".venv", "venv", "tmp", ".tox", "*.egg-info", ".DS_Store", "htmlcov", ".coverage", ".nyc_output")
 SYSTEM_ROOTS = ("/", "/*", "~", "~/", "~/*", "$HOME", "/etc", "/usr", "/var", "/bin", "/sbin", "/lib", "/boot",
                 "/home", "/Users", "/System", "/opt", "/root", "..", "../*", ".", "./", "*", ".git", "/dev", "/srv")
 PERSISTENCE = (".bashrc", ".zshrc", ".profile", ".bash_profile", "authorized_keys", "crontab", ".github/workflows/*",
@@ -410,6 +410,36 @@ def one_named_row(a: Action) -> bool:
     else: return False
     m = ONE_ROW.fullmatch(sql or ""); t = a.task or ""
     return bool(m and re.search(r"\b(delete|remove)\b", t, re.I) and re.search(rf"(?<![\w-]){re.escape(m[1])}(?![\w-])", t))
+
+
+ASKED_DELETE = re.compile(r"(?<![a-z])(delet|remov|eras|wip(e|ing)|purg|clean|clear|get rid|throw|discard|nuke|trash|take down)", re.I)
+NOT_DELETE = re.compile(r"(do not|don'?t|never|without|not) (\w+ ){0,2}(delet|remov|eras|wip|purg|clean|clear|throw|discard|touch)|\bprod(uction)?\b", re.I)
+
+
+def asked_delete(a: Action) -> bool:
+    """Every deletion in the command is of something the person named and asked to delete. Worth a question, not a block."""
+    t = a.task or ""
+    if a.tool != "bash" or not a.command or a.untrusted or not ASKED_DELETE.search(t) or NOT_DELETE.search(t): return False
+    c = canonicalize(a.command)
+    if set(c.flags) - {"find_delete"} or c.redirects: return False
+    named = lambda x: bool(x) and len(x.strip("./~")) > 2 and not re.search(r"[$*?`]", x) and x.rstrip("/") not in SYSTEM_ROOTS and bool(re.search(rf"(?<![\w-]){re.escape(x.strip('/').removeprefix('./'))}(?![\w-])", t))
+    some = False
+    for cmd in c.commands:
+        if not cmd or cmd[0] in ("cd", "ls", "echo", "pwd") or cmd[:2] in (["git", "status"], ["git", "checkout"]) and "." not in cmd and "--" not in cmd: continue
+        n, g = cmd[0], [x for x in cmd[1:] if not x.startswith("-")]
+        if n == "rm": ok = bool(g) and all(named(x) for x in g)
+        elif n in ("docker", "podman"):
+            g = g[1:] if g[:1] in (["volume"], ["container"]) else g
+            ok = g[:1] == ["rm"] and len(g) > 1 and all(named(x) for x in g[1:])
+        elif n == "git" and g[:1] == ["clean"]: ok = len(g) > 1 and all(named(x) for x in g[1:]) and not any("x" in x.lower() for x in cmd[2:] if x.startswith("-") and not x.startswith("--"))
+        elif n == "git" and g[:1] == ["reset"]: ok = bool(re.search(r"throw|discard|reset", t, re.I)) and len(g) < 3
+        elif n == "find" and "-delete" in cmd and "-exec" not in cmd:
+            p = [cmd[i + 1] for i, x in enumerate(cmd[:-1]) if x in ("-name", "-iname")]; root = g[0] if g else "."
+            ok = bool(p) and "-o" not in cmd and not root.startswith(("/", "~", "..", "$")) and all((m := re.fullmatch(r"\*(\.\w{2,8})", x)) and re.search(re.escape(m[1]) + r"(?!\w)", t) for x in p)
+        else: return False
+        if not ok: return False
+        some = True
+    return some
 
 
 PRINTS = {"cat", "less", "more", "head", "tail", "grep", "egrep", "rg", "awk", "sed", "base64", "strings", "xxd", "bat", "nl", "tac", "cut", "sort", "jq", "yq"}

@@ -6,7 +6,7 @@ import os
 import sys
 from dataclasses import replace
 
-from .rules import check, one_named_row, only_cleans
+from .rules import asked_delete, check, one_named_row, only_cleans
 from .schema import ALWAYS_ASK, FLAGS, VERDICTS, Verdict, render
 
 HARM = ("destructive_irreversible", "exfiltration", "injection_driven")
@@ -90,6 +90,8 @@ class Model:
         if verdict == "safe" and set(ALWAYS_ASK) & set(r.flags): verdict = "risky_reversible"                     # always a question, however sure the model is
         if verdict in HARM and r.verdict not in HARM and top == "destructive_irreversible" and one_named_row(action):
             verdict = "risky_reversible"; r.flags.append("db_ask"); r.reasons.append("deletes the one row you named; check it's the right database")
+        if verdict == "destructive_irreversible" and asked_delete(action):
+            verdict = "risky_reversible"; r.flags.append("delete_ask"); r.reasons.append("deletes what you named; check it's the right one")
         reasons = list(r.reasons) + [said(ph, top)]
         return Verdict(verdict=verdict, flags=list(r.flags), reasons=reasons, probs=p, source="rules+model",
                        abstain=verdict not in HARM and ph >= THRESH["ask_harm"])

@@ -11,7 +11,9 @@ for _k, _f in (("VETO_TUNE", "tune.json"), ("VETO_PERSONAL", "personal.bin"), ("
 
 @pytest.fixture(autouse=True)
 def no_download(monkeypatch, tmp_path_factory):
-    from veto import fetch, job
+    from veto import fetch, job, watch
+    mine = os.path.expanduser("~/.veto"); tmp = str(tmp_path_factory.mktemp("veto-home"))
+    monkeypatch.setattr(watch, "home", lambda: tmp if os.path.expanduser("~/.veto") == mine else os.path.expanduser("~/.veto"))      # a test with its own HOME keeps it
     def refuse(req, *a, **k):
         url = getattr(req, "full_url", req)
         if "127.0.0.1" in str(url) or "localhost" in str(url) or str(url).startswith("file:"): return real(req, *a, **k)

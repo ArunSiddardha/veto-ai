@@ -4,6 +4,7 @@
 #   --no-setup   install only, don't touch Claude Code's settings
 #   --no-learn   leave learning off
 #   --no-jobs    leave the request check off (a second model, 273 MB)
+#   --no-undo    keep no copies of the files a command changes
 set -eu
 
 SOURCE="${VETO_SOURCE:-veto-ai[model] @ https://github.com/ArunSiddardha/veto-ai/archive/refs/heads/release.tar.gz}"
@@ -35,10 +36,10 @@ with_uv() {
 }
 
 main() {
-    setup=yes; learn=; jobs=
+    setup=yes; learn=; jobs=; undo=
     for a in "$@"; do case "$a" in
-        --no-setup) setup=no ;; --no-learn) learn=--no-learn ;; --no-jobs) jobs=--no-jobs ;;
-        *) say "Unknown option $a. Use --no-setup, --no-learn or --no-jobs."; exit 1 ;;
+        --no-setup) setup=no ;; --no-learn) learn=--no-learn ;; --no-jobs) jobs=--no-jobs ;; --no-undo) undo=--no-undo ;;
+        *) say "Unknown option $a. Use --no-setup, --no-learn, --no-jobs or --no-undo."; exit 1 ;;
     esac; done
     case "$(uname -s)" in Darwin|Linux) ;; *) say "This installer is for macOS and Linux. On Windows run: pip install veto-ai, then: veto setup claude"; exit 1 ;; esac
     mkdir -p "$ROOT"; chmod 700 "$ROOT"
@@ -50,7 +51,7 @@ main() {
     if [ ! -e "$HOME/.local/bin/veto" ] || [ -L "$HOME/.local/bin/veto" ]; then ln -sf "$APP/bin/veto" "$HOME/.local/bin/veto"; fi
     case ":$PATH:" in *":$HOME/.local/bin:"*) veto=veto ;; esac
     if [ "$setup" = yes ] && { [ -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ] || command -v claude >/dev/null 2>&1; }; then
-        "$APP/bin/veto" setup claude $learn $jobs
+        "$APP/bin/veto" setup claude $learn $jobs $undo
     else
         "$APP/bin/veto" download
         say "Veto is installed. Next: $veto setup claude   (or codex, gemini, cursor, copilot)"

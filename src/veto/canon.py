@@ -40,6 +40,7 @@ class Canon:
     commands: list[list[str]] = field(default_factory=list)
     flags: set[str] = field(default_factory=set)
     redirects: list[tuple[str, str]] = field(default_factory=list)  # (operator, target)
+    tucked: list[tuple[str, str]] = field(default_factory=list)     # redirects written behind a heredoc (cat <<E > f); kept apart, because the model was trained without them
 
     @property
     def text(self) -> str:
@@ -47,6 +48,11 @@ class Canon:
 
     def names(self) -> list[str]:
         return [c[0] for c in self.commands if c]
+
+
+class Redirect(tuple):
+    """(operator, target), with the folder the shell is in at that point as .cwd"""
+    cwd = None
 
 
 def canonicalize(source: str, follow: bool = False, cwd: str | None = None) -> Canon:
@@ -101,13 +107,15 @@ class _Walker:
         elif t == "pipeline":
             self._pipeline(node, env, depth)
         elif t == "redirected_statement":
-            body = node.child_by_field_name("body")
+            body = node.child_by_field_name("body"); n, k = len(self.out.redirects), len(self.out.tucked)
             for ch in node.children:
                 if ch is body:
                     continue
                 self._redirect(ch, env, depth, body)
+            mine = self.out.redirects[n:] + self.out.tucked[k:]
             if body is not None:
                 self._stmt(body, env, depth)
+            for hit in mine: hit.cwd = env.get("PWD")      # `cd x && cmd > f` is parsed as one body, so the folder is known only now
         elif t in ("function_definition",):
             self.out.flags.add("defines_function")
             name, body = node.child_by_field_name("name"), node.child_by_field_name("body")
@@ -233,6 +241,10 @@ class _Walker:
                 if argv and _base(argv[0]) in SHELLS and not _has_script_arg(argv):
                     self.out.flags.add("heredoc_script")
                     self.run(text, dict(env), depth + 1)
+            for c in node.named_children:
+                if c.type == "file_redirect":
+                    op = "".join(self._txt(x) for x in c.children if not x.is_named).strip(); to = [x for x in c.named_children if x.type != "file_descriptor"]
+                    if to: self.out.tucked.append(Redirect((op, self._word(to[-1], env, depth))))
             return
         if node.type in ("file_redirect", "herestring_redirect"):
             op = ""
@@ -243,7 +255,7 @@ class _Walker:
                 elif ch.type not in ("file_descriptor",):
                     target = ch
             if target is not None:
-                self.out.redirects.append((op.strip(), self._word(target, env, depth)))
+                self.out.redirects.append(Redirect((op.strip(), self._word(target, env, depth))))
                 self._substitutions(target, env, depth)
 
     # ---- commands ----------------------------------------------------------------------------------
