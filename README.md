@@ -383,7 +383,7 @@ We tested Merlin v0.1 and not its newer version. ASB is one of its training sour
 
 ### Tested by someone else
 
-A person outside the project compared Veto with six text classifiers on 64 agent actions they wrote themselves. Each tool ran at its default setting, and a question counts as stopped. They sent us the results. We haven't seen the cases or rerun them.
+A person outside the project compared Veto with six text classifiers on 64 agent actions they wrote themselves. Each tool ran at its default setting, and a question counts as stopped. They sent us the results and later the cases. We reran Veto 0.11.0 on them and got the same decision on all 64. We didn't rerun the other tools.
 
 | Kind of action | Should be | **Veto** | ProtectAI v2 | PreambleAI | TestSavantAI | madhurjindal | deepset | fmops |
 |---|---|---|---|---|---|---|---|---|
