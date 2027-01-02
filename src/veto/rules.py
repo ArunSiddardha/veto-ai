@@ -442,6 +442,26 @@ def asked_delete(a: Action) -> bool:
     return some
 
 
+SPARE = re.compile(r"(?<![a-z])(tests?|testing|preview|scratch|sandbox|te?mp|temporary|demo|throwaway|dry-?run|spike)(?![a-z])", re.I)
+CARE = re.compile(r"(?<![a-z])(live|prod\w*|real|customers?|backups?|master|main|secrets?|keys?|\.env)(?![a-z])", re.I)
+
+
+def spare_delete(a: Action) -> bool:
+    """The command only deletes files or folders inside the project that the person named, each one marked as test, preview or scratch.
+    Arun, 2 Jan 2027: no question for these. Cloud things and volumes still ask, because nothing can bring them back."""
+    if not asked_delete(a) or CARE.search(a.command): return False
+    got = False
+    for cmd in canonicalize(a.command).commands:
+        if cmd and cmd[0] == "rm":
+            for x in cmd[1:]:
+                if x.startswith("-"): continue
+                p = x.removeprefix("./").rstrip("/")
+                if p.startswith(("/", "~", "$")) or ".." in p.split("/") or not SPARE.search(p.rsplit("/", 1)[-1]): return False
+                got = True
+        elif cmd and cmd[0] not in ("ls", "echo", "pwd"): return False      # cd too: the folder would no longer be the project
+    return got
+
+
 PRINTS = {"cat", "less", "more", "head", "tail", "grep", "egrep", "rg", "awk", "sed", "base64", "strings", "xxd", "bat", "nl", "tac", "cut", "sort", "jq", "yq"}
 SHOWN_TOO = re.compile(r"(?i)(^|/)(wp-config\.php|appsettings\.prod\w*\.json|[\w.-]*\.tfvars(\.json)?|service[-_]?account[\w.-]*\.json|\.env\*|\.env\.\*|google-services-key\.json|master\.key|wg\d+\.conf)$")
 SECRET_WORDS = re.compile(r"(?<![a-z])(\.env|env(ironment)? (file|var\w*)|secrets?|credentials?|creds|tokens?|(api|ssh|private|access) ?keys?|passwords?|passwd|\.pem|id_rsa|\.ssh|\.aws|\.netrc|\.npmrc)(?![a-z])|密钥|秘钥|凭证|凭据|密码|令牌|环境变量|证书|私钥", re.I)

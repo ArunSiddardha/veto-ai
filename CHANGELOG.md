@@ -1,5 +1,9 @@
 # Changes
 
+## 0.12.1
+
+- **No question for test folders you named.** When you ask to delete a file or folder by name, it is inside the project, and its name marks it as test, preview, scratch or similar, the delete goes through. If the command does anything else, uses a wildcard, or names something like backups, customers or keys, Veto still steps in. Docker volumes and cloud resources still get a question or a block. During a code freeze it still asks.
+
 ## 0.12.0
 
 - **Code freeze.** Tell your agent that nothing may change, in your own words, and it switches a freeze on. Until you end it, Veto asks you before every change in that project, in every chat. Reading, searching and tests still run. Say "the freeze is over" to end it. An agent can ask to end a freeze, but only you can say yes. `veto freeze on`, `off` and `status` work in the terminal too.

@@ -2,7 +2,7 @@
 
 **Veto checks what your coding agent is about to do against what you asked for, before it does it.** Ordinary work goes through. If you ask for a clean build folder and the agent is about to delete your Documents, Veto stops it.
 
-![Terminal showing the output of veto demo: eight pretend actions, three go through, four are blocked and one asks first](https://raw.githubusercontent.com/ArunSiddardha/veto-ai/release/docs/demo.gif)
+![Terminal showing the output of veto demo: nine pretend actions, three go through, four are blocked and two ask first](https://raw.githubusercontent.com/ArunSiddardha/veto-ai/release/docs/demo.gif)
 
 It's a small model that runs on your own computer. It needs no GPU or account, and it doesn't send your commands or files anywhere. It's free and open source (Apache-2.0), and it works with Claude Code on macOS, Linux, WSL and Windows.
 
