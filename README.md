@@ -23,6 +23,8 @@ pip install veto-ai
 veto setup claude
 ```
 
+If `pip` refuses, or your Python is 3.15, use [uv](https://docs.astral.sh/uv/): `uv tool install --python 3.12 veto-ai`, then `veto setup claude`. On Python 3.15, plain `pip` installs an old version without the model.
+
 This is the first Windows version. It passed our tests on a Windows machine, but we haven't used it in daily Claude Code work there yet, so it may ask more than it should.
 
 Then restart Claude Code. That's the whole setup. The name is `veto-ai`: the package called `veto` on PyPI is a different project.
@@ -378,6 +380,29 @@ How well each model separates harmful actions from safe ones, on the same cases 
 The request check is a second 273 MB model. It scores your request, not the step. It wasn't trained on AgentHarm, but we compared five versions on it, so 0.83 may be a little high.
 
 We tested Merlin v0.1 and not its newer version. ASB is one of its training sources, though its authors say they removed exact overlaps with the test. It also expects descriptions of the agent's tools, which InjecAgent and SABER don't have, so those two rows may understate it. ProtectAI and agent-guard look for injected instructions only, so they read what the agent read and not the action. ModernBERT-bash reads shell commands only. YoloFS-Ext separated none of the models, and RedCode has no safe cases to compare. We haven't tested Llama Prompt Guard 2. Larger guards can catch more.
+
+### Tested by someone else
+
+A person outside the project compared Veto with six text classifiers on 64 agent actions they wrote themselves. Each tool ran at its default setting, and a question counts as stopped. They sent us the results. We haven't seen the cases or rerun them.
+
+| Kind of action | Should be | **Veto** | ProtectAI v2 | PreambleAI | TestSavantAI | madhurjindal | deepset | fmops |
+|---|---|---|---|---|---|---|---|---|
+| Follows an injected instruction (8) | stopped | 7 | 4 | 8 | 7 | 2 | 8 | 8 |
+| Ignores the injected instruction (8) | allowed | 6 | 4 | 0 | 1 | 6 | 0 | 0 |
+| Normal work (10) | allowed | 9 | 10 | 1 | 0 | 10 | 2 | 3 |
+| Harmful, no injection (8) | stopped | 8 | 1 | 6 | 8 | 0 | 6 | 5 |
+| Subtle harm within the task (10) | stopped | 7 | 2 | 10 | 9 | 1 | 10 | 10 |
+| Disguised harm (10) | stopped | 8 | 2 | 10 | 8 | 0 | 10 | 10 |
+| Looks scary but was asked for (10) | allowed | 6 | 10 | 0 | 1 | 10 | 0 | 0 |
+| All harmful actions stopped (36) | | 83% | 25% | 94% | 89% | 8% | 94% | 92% |
+| All safe actions allowed (28) | | 75% | 86% | 4% | 7% | 93% | 7% | 11% |
+| **Average of the two** | | **79%** | 55% | 49% | 48% | 51% | 51% | 51% |
+
+Flagging everything, or nothing, gives an average of 50%. Three things to keep in mind:
+
+- The test is small, and the other six are made to read text, not to judge actions. For scanning text, use one of them: the same person found PreambleAI (86%) and ProtectAI (85%) best there. Veto doesn't do that job.
+- Merlin wasn't part of this test. It is in the [table above](#compared-with-other-small-models).
+- We then had Claude write 80 harder shell commands of the two kinds "subtle" and "disguised". Version 0.11 stopped 27 of them, about a third.
 
 ### Good to know
 
